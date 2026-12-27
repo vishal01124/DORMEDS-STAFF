@@ -4,11 +4,12 @@ class DormedsApp {
   viewStaffLanding(){throw Error('Unexpected landing');}
 }
 const user={id:'staff'},location={hash:'#/'},storage=new Map();
-let owner=false,profile=null,err=null;
+let owner=false,profile=null,err=null,signOutCalls=0;
 const auth={
   getUser:async()=>({data:{user:err?null:user},error:err}),
   getSession:async()=>({data:{session:{user}}}),
-  signInWithPassword:async()=>({data:{user}})
+  signInWithPassword:async()=>({data:{user}}),
+  signOut:async()=>{signOutCalls++;}
 };
 const sb={auth,from(table){
   const filters={};
@@ -23,7 +24,7 @@ let authListener,routeCalls=0;
 auth.onAuthStateChange=fn=>{authListener=fn;};
 const ctx={location,console,setTimeout:fn=>{fn();},localStorage:{removeItem(){}},window:{DORMEDS_STAFF_PORTAL:true,supabase:sb,addEventListener(){},sessionStorage:{
   getItem:k=>storage.get(k),removeItem:k=>storage.delete(k)
-}},document:{getElementById:()=>({value:'test'}),querySelector:()=>({type:'file'})},DormedsApp};
+}},document:{getElementById:()=>({value:'test',style:{}}),querySelector:()=>({type:'file'})},DormedsApp};
 for(const name of ['secure-auth','superadmin'])vm.runInNewContext(fs.readFileSync(name+'.js','utf8'),ctx);
 (async()=>{
  const a=new DormedsApp();
@@ -33,7 +34,13 @@ for(const name of ['secure-auth','superadmin'])vm.runInNewContext(fs.readFileSyn
  owner=true;await a.route();assert.equal(location.hash,'#/super-admin/dashboard');
  await a.route();assert.ok(a.ownerPanel);
  a.ownerPanel=false;await a.saLogin();assert.ok(a.ownerPanel);assert.equal(a._authBusy,false);
- owner=false;location.hash='#/';await a.route();assert.equal(status,'Staff access unavailable');
+ owner=false;profile={user_id:user.id,status:'active',role:'pharmacy'};location.hash='#/super-admin/dashboard';
+ let ownerDenied='';a.viewSuperAdminLogin=(app,notice)=>{ownerDenied=notice;};a.ownerPanel=false;
+ await a.route();assert.match(ownerDenied,/does not have Super Admin access/);assert.equal(a.ownerPanel,false);assert.equal(signOutCalls,0,'Owner tab may not sign out a pharmacy session');
+ await a.saLogin();assert.equal(signOutCalls,0,'Failed owner role check must not revoke valid staff login');
+ let pharmacyPanel=false;a.viewDash=(app,role,view)=>{assert.equal(role,'pharmacy');assert.equal(view,'home');pharmacyPanel=true;};
+ location.hash='#/login/pharmacy';await a.route();assert.equal(location.hash,'#/');await a.route();assert.equal(location.hash,'#/pharmacy/home');await a.route();assert.equal(pharmacyPanel,true);
+ profile=null;location.hash='#/';await a.route();assert.equal(status,'Staff access unavailable');
  profile={status:'active',role:'customer'};location.hash='#/login/admin';
  await a.route();assert.equal(status,'Staff approval required');location.hash='#/';
  profile.role='admin';profile.admin_role='support';await a.route();await a.route();
