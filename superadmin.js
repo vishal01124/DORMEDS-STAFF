@@ -12,6 +12,8 @@ Object.assign(DormedsApp.prototype, {
   async routeSuperAdmin(app, view) {
   const sb = window.supabase;
   const requestedHash=location.hash;
+  const guardId=this._saRenderId=(this._saRenderId||0)+1;
+  const still=()=>location.hash===requestedHash&&this._saRenderId===guardId;
 
   if (!sb) {
     this.viewSuperAdminLogin(app);
@@ -20,7 +22,7 @@ Object.assign(DormedsApp.prototype, {
 
   const { data: { session }, error } = await sb.auth.getSession();
 
-  if(location.hash!==requestedHash)return;
+  if(!still())return;
   if(error){this.viewStaffStatus('Unable to verify Super Admin session','Reconnect and retry. Your session has not been deliberately signed out.',true);return;}
   if (!session) {
     this.viewSuperAdminLogin(app);
@@ -34,17 +36,23 @@ Object.assign(DormedsApp.prototype, {
     .eq('role', 'owner')
     .maybeSingle();
 
-  if(location.hash!==requestedHash)return;
+  if(!still())return;
   if(roleError){this.viewStaffStatus('Could not verify Super Admin access','Check the connection to Supabase and retry. Admin data remains locked.',true);return;}
   if (!admin) {
-    await sb.auth.signOut();
-    this.viewSuperAdminLogin(app);
+    // All staff tabs share a Supabase session. A non-owner session is valid
+    // for its own portal; rejecting owner access must never revoke it.
+    this.viewSuperAdminLogin(app,'This account does not have Super Admin access. Use the correct owner account, or return to your staff portal.');
     return;
   }
-
+  const {data:{session:current},error:currentError}=await sb.auth.getSession();
+  if(!still())return;
+  if(currentError||current?.user?.id!==session.user.id){
+    this.viewSuperAdminLogin(app,'Account changed. Sign in as Super Admin to continue.');
+    return;
+  }
   await this.viewSuperAdminPanel(app, view || 'dashboard');
 },
-  viewSuperAdminLogin(app) {
+  viewSuperAdminLogin(app, notice='') {
     app.innerHTML = `
     <div class="sa-root">
       <div class="sa-login">
@@ -72,6 +80,7 @@ Object.assign(DormedsApp.prototype, {
         </div>
       </div>
     </div>`;
+    if(notice){const e=document.getElementById('sa-login-error');if(e){e.textContent=notice;e.style.display='block';}}
     setTimeout(() => document.getElementById('sa_user')?.focus(), 300);
   },
 
@@ -119,8 +128,7 @@ Object.assign(DormedsApp.prototype, {
   if(location.hash!==loginHash)return;
   if(roleError){this.viewStaffStatus('Unable to verify Super Admin access','Check your connection and retry.',true);return;}
   if (!admin) {
-    await window.supabase.auth.signOut();
-    showError('Access denied. Super Admin permission required.');
+    showError('Access denied. Super Admin permission required. Your staff session is still available in the staff portal.');
     return;
   }
 
