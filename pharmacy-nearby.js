@@ -241,8 +241,9 @@
   P.setPartnerOpen=async function(open){const {error}=await window.supabase.rpc('dormeds_partner_set_open',{p_open:open});this.toast(error?'Could not update status':'Opening status saved',error?'error':'success');await this.loadPartnerStaff();};
   P.savePartnerStock=async function(form){const f=new FormData(form);const {error}=await window.supabase.rpc('dormeds_partner_set_stock',{p_name:String(f.get('medicine')).trim(),p_quantity:Number(f.get('quantity'))});this.toast(error?'Stock update failed':'Live stock saved',error?'error':'success');if(!error)await this.loadPartnerStaff();};
   const owner=P.saAccessManagement;
-  P.saAccessManagement=async function(){
+  P.saAccessManagement=async function(section){
     const old=await owner.apply(this,arguments);
+    if(section&&section!=='pharmacy')return old;
     const {data:staff,error}=await window.supabase.from('user_profiles').select('user_id,full_name').eq('role','pharmacy').eq('status','active');
     const {data:partners,error:partnerError}=await window.supabase.from('partner_pharmacies').select('owner_user_id,name,address,phone,latitude,longitude,active');
     if(error||partnerError)return old+card('Partner pharmacies','Directory unavailable. Review and apply migration 006 first.');
@@ -261,7 +262,7 @@
     const f=new FormData(form);
     const {error}=await window.supabase.from('partner_pharmacies').upsert({owner_user_id:f.get('staff'),name:String(f.get('name')).trim(),address:String(f.get('address')).trim(),phone:String(f.get('phone')).trim(),latitude:Number(f.get('latitude')),longitude:Number(f.get('longitude')),active:f.has('active')},{onConflict:'owner_user_id'});
     this.toast(error?'Partner save failed':'Partner directory saved',error?'error':'success');
-    if(!error)await this.viewSuperAdminPanel(byId('app'),'access');
+    if(!error)await this.route();
   };
 })();
 
