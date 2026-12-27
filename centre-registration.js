@@ -161,7 +161,7 @@ P.claimCentreInvitation=async function(){
  catch(e){show(root,e.message||'Cannot claim invitation.');}
  finally{this._centreClaimBusy=false;}
 };
-const isAccess=()=>location.hash==='#/super-admin/access';
+const isAccess=()=>['#/super-admin/access','#/super-admin/physiotherapy','#/super-admin/laboratories'].includes(location.hash);
 const pendingStatus=r=>r&&['pending','invited'].includes(r.status);
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 P._centreReviewWait=function(ms){return delay(ms);};
@@ -191,16 +191,18 @@ P._centreReviewInstallReconnect=function(){
  });
 };
 const oldAccess=P.saAccessManagement;
-P.saAccessManagement=async function(){
- this._centreReviewInstallReconnect();
+P.saAccessManagement=async function(section){
  const old=await oldAccess.apply(this,arguments);
+ if(section&&!['physio','lab'].includes(section))return old;
+ this._centreReviewInstallReconnect();
  let response;
  try{response=await window.supabase.from('centre_registration_requests').select('*').order('created_at',{ascending:false});}
  catch(error){response={error};}
- const {data:rows,error}=response;
+ const {data:allRows,error}=response;
+ const rows=(allRows||[]).filter(r=>!section||r.category===section);
  if(error)return '<div class="sa-card" id="dm-centre-queue-error"><h3>Centre registration requests</h3><p>Unable to load requests: '+esc(error.message||'Connection failed')+'</p><button class="btn btn-g" onclick="A.route()">Retry loading</button></div>'+old;
- const {data:centres,error:ce}=await window.supabase.from('service_centres').select('id,name,category,auth_user_id,subscription_status,subscription_end').order('name');
- const list=centres||[],options=list.filter(c=>!c.auth_user_id&&!(rows||[]).some(r=>r.centre_id===c.id&&['invited','approved'].includes(r.status))).map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+' — '+esc(c.category)+'</option>').join('');
+ const {data:centres,error:ce}=await window.supabase.from('service_centres').select('*').order('name');
+ const list=(centres||[]).filter(c=>!section||c.category===section),options=list.filter(c=>!c.removed_at&&!c.auth_user_id&&!(rows||[]).some(r=>r.centre_id===c.id&&['invited','approved'].includes(r.status))).map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+' — '+esc(c.category)+'</option>').join('');
  const queue='<div class="sa-card" style="margin-bottom:16px"><h2>Centre registration requests ('+(rows||[]).filter(r=>r.status==='pending').length+' pending)</h2><button class="btn btn-g btn-sm" onclick="A.route()">Refresh requests</button><p>Request status is loaded from the database. If a connection is interrupted, the panel checks the saved decision automatically.</p>'+((rows||[]).map(r=>{
  const c=list.find(x=>x.id===r.centre_id);
  if(!pendingStatus(r))this._centreReviewPending?.delete(r.id);
@@ -208,9 +210,9 @@ P.saAccessManagement=async function(){
  const lock=unresolved?' disabled':'';
  const statusText=unresolved?'Previous decision not yet verified. Check status before submitting another decision.':'';
 
- return '<article class="card" id="dm-review-card-'+esc(r.id)+'" style="padding:12px;margin:12px 0"><h3>'+esc(r.name)+' — '+esc(r.category)+'</h3><p>'+esc(r.email)+' · '+esc(r.owner_name)+' · '+esc(r.phone)+'</p><p>'+esc(r.address)+'</p><p>Licence / registration: '+esc(r.registration_reference||'Not supplied')+' · Status: '+esc(r.status)+'</p><p>Services: '+esc(r.services||'Not supplied')+'</p>'+(r.centre_id?'<p>Assigned UUID: '+esc(r.centre_id)+'</p>':'')+(r.reviewed_at?'<p>Reviewed: '+esc(new Date(r.reviewed_at).toLocaleString())+'</p>':'')+(r.status==='pending'?'<button class="btn btn-p btn-sm" data-review-action'+lock+' onclick="A.reviewCentreRequest(\''+esc(r.id)+'\',true)">Approve & generate centre ID</button> ':'')+(['pending','invited'].includes(r.status)?'<button class="btn btn-g btn-sm" data-review-action'+lock+' onclick="A.reviewCentreRequest(\''+esc(r.id)+'\',false)">Reject / revoke invitation</button>':'')+(r.status==='approved'&&c?'<p>Public listing: '+esc(c.subscription_status)+' · '+esc(c.subscription_end)+'</p><label>Listing expiry <input type="date" class="inp" id="dm-centre-until-'+esc(r.id)+'"></label><button class="btn btn-p btn-sm" onclick="A.setRegisteredCentreListing(\''+esc(c.id)+'\',\''+esc(r.id)+'\',true)">Activate listing</button> <button class="btn btn-g btn-sm" onclick="A.setRegisteredCentreListing(\''+esc(c.id)+'\',\''+esc(r.id)+'\',false)">Suspend listing</button>':'')+'<p id="dm-review-status-'+esc(r.id)+'" role="status" style="margin-top:8px">'+esc(statusText)+'</p><button id="dm-review-check-'+esc(r.id)+'" class="btn btn-g btn-sm" '+(unresolved?'':'hidden')+' onclick="A.checkCentreReviewStatus(\''+esc(r.id)+'\')">Check saved decision</button></article>';
+ return '<article class="card" id="dm-review-card-'+esc(r.id)+'" style="padding:12px;margin:12px 0"><h3>'+esc(r.name)+' — '+esc(r.category)+'</h3><p>'+esc(r.email)+' · '+esc(r.owner_name)+' · '+esc(r.phone)+'</p><p>'+esc(r.address)+'</p><p>Licence / registration: '+esc(r.registration_reference||'Not supplied')+' · Status: '+esc(c?.removed_at?'Removed from directory':r.status)+'</p><p>Services: '+esc(r.services||'Not supplied')+'</p>'+(r.centre_id?'<p>Assigned UUID: '+esc(r.centre_id)+'</p>':'')+(r.reviewed_at?'<p>Reviewed: '+esc(new Date(r.reviewed_at).toLocaleString())+'</p>':'')+(r.status==='pending'?'<button class="btn btn-p btn-sm" data-review-action'+lock+' onclick="A.reviewCentreRequest(\''+esc(r.id)+'\',true)">Approve & generate centre ID</button> ':'')+(['pending','invited'].includes(r.status)?'<button class="btn btn-g btn-sm" data-review-action'+lock+' onclick="A.reviewCentreRequest(\''+esc(r.id)+'\',false)">Reject / revoke invitation</button>':'')+(r.status==='approved'&&c&&!c.removed_at?'<p>Public listing: '+esc(c.subscription_status)+' · '+esc(c.subscription_end)+'</p><label>Listing expiry <input type="date" class="inp" id="dm-centre-until-'+esc(r.id)+'"></label><button class="btn btn-p btn-sm" onclick="A.setRegisteredCentreListing(\''+esc(c.id)+'\',\''+esc(r.id)+'\',true)">Activate listing</button> <button class="btn btn-g btn-sm" onclick="A.setRegisteredCentreListing(\''+esc(c.id)+'\',\''+esc(r.id)+'\',false)">Suspend listing</button>':'')+'<p id="dm-review-status-'+esc(r.id)+'" role="status" style="margin-top:8px">'+esc(statusText)+'</p><button id="dm-review-check-'+esc(r.id)+'" class="btn btn-g btn-sm" '+(unresolved?'':'hidden')+' onclick="A.checkCentreReviewStatus(\''+esc(r.id)+'\')">Check saved decision</button></article>';
  }).join('')||'<p>No registration requests yet.</p>')+'</div>';
- const invite='<div class="sa-card" style="margin-bottom:16px"><h2>Manually register / invite centre by email</h2><p>Invite a verified centre owner. They claim access only after signing in with the same verified email. A new centre ID is generated automatically.</p><form onsubmit="event.preventDefault();A.createCentreInvitation(this)">'+field('Email *','email','email','required maxlength="254"')+'<label>Assign existing centre or create new<select class="inp" name="existing" onchange="A.toggleCentreInviteFields(this.form)"><option value="">Create new centre (automatic UUID)</option>'+options+'</select></label><fieldset id="dm-centre-invite-new" style="border:0;padding:0">'+details()+'</fieldset><p id="dm-centre-invite-message" role="status"></p><button class="btn btn-p" type="submit">Create approved invitation</button></form>'+(ce?'<p>Existing centre list could not load.</p>':'')+'</div>';
+ const invite='<div class="sa-card" style="margin-bottom:16px"><h2>Manually register / invite centre by email</h2><p>Invite a verified centre owner. They claim access only after signing in with the same verified email. A new centre ID is generated automatically.</p><form onsubmit="event.preventDefault();A.createCentreInvitation(this)">'+field('Email *','email','email','required maxlength="254"')+'<label>Assign existing centre or create new<select class="inp" name="existing" onchange="A.toggleCentreInviteFields(this.form)"><option value="">Create new centre (automatic UUID)</option>'+options+'</select></label><fieldset id="dm-centre-invite-new" style="border:0;padding:0">'+(section?details().replace(/<select class="inp" name="category" required>.*?<\/select>/,'<input type="hidden" name="category" value="'+section+'">'+(section==='physio'?'Physiotherapy':'Diagnostic laboratory')):details())+'</fieldset><p id="dm-centre-invite-message" role="status"></p><button class="btn btn-p" type="submit">Create approved invitation</button></form>'+(ce?'<p>Existing centre list could not load.</p>':'')+'</div>';
  return queue+invite+old;
 };
 P.toggleCentreInviteFields=function(form){const f=form.querySelector('#dm-centre-invite-new');f.disabled=Boolean(form.elements.existing.value);f.hidden=f.disabled;};
@@ -218,7 +220,7 @@ P.createCentreInvitation=async function(form){
  const btn=form.querySelector('button[type=submit]'),msg=byId('dm-centre-invite-message'),f=new FormData(form);
  if(!window.confirm('Verify this centre and email before creating an invitation. Proceed?'))return;
  btn.disabled=true;
- try{const {error}=await window.supabase.rpc('dormeds_centre_apply',{p_details:getDetails(f),p_email:String(f.get('email')||'').trim(),p_existing_centre:f.get('existing')||null});if(error)throw error;await this.viewSuperAdminPanel(byId('app'),'access');}
+ try{const {error}=await window.supabase.rpc('dormeds_centre_apply',{p_details:getDetails(f),p_email:String(f.get('email')||'').trim(),p_existing_centre:f.get('existing')||null});if(error)throw error;await this.route();}
  catch(e){show(msg,e.message||'Invitation failed.');}finally{btn.disabled=false;}
 };
 // Reconcile only with read-only queries: never automatically repeat an approval or rejection.
@@ -300,7 +302,7 @@ P.setRegisteredCentreListing=async function(centre,id,active){
  if(active&&!until){this.toast('Select a listing expiry date.','error');return;}
  if(!window.confirm(active?'Publish this verified centre to customer search? No payment will be marked paid.':'Suspend this centre listing?'))return;
  const {error}=await window.supabase.rpc('dormeds_set_centre_listing',{p_centre:centre,p_active:active,p_until:until});
- if(error){this.toast(esc(error.message),'error');return;}await this.viewSuperAdminPanel(byId('app'),'access');
+ if(error){this.toast(esc(error.message),'error');return;}await this.route();
 };
 })();
 
