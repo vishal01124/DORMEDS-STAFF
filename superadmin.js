@@ -157,6 +157,10 @@ async viewSuperAdminPanel(app, view) {
       { id:'counselling', icon:'🩺', l:'Counselling Logs' },
       { id:'delivery',  icon:'🚴', l:'Delivery Audit' },
       { id:'audit',     icon:'📝', l:'Audit Trail' },
+      { id:'pharmacies', icon:'💊', l:'Pharmacies' },
+      { id:'physiotherapy', icon:'🧑‍⚕️', l:'Physiotherapy' },
+      { id:'laboratories', icon:'🧪', l:'Laboratories' },
+      { id:'delivery-partners', icon:'🚴', l:'Delivery Partners' },
       { id:'centres', icon:'🏥', l:'Service Centres' },
       { id:'access', icon:'🔐', l:'Access Control' },
       { id:'care-bookings', icon:'📅', l:'Care Bookings' },
@@ -169,7 +173,11 @@ async viewSuperAdminPanel(app, view) {
       delivery:    () => this.saDeliveryAudit(),
       audit:       () => this.saAuditTrail(),
       centres:      () => this.saServiceCentres(),
-      access:       () => this.saAccessManagement(),
+      access:       () => this.saAccessManagement('access'),
+      pharmacies:  () => this.saPartnerManagement('pharmacy'),
+      physiotherapy: () => this.saPartnerManagement('physio'),
+      laboratories: () => this.saPartnerManagement('lab'),
+      'delivery-partners': () => this.saPartnerManagement('delivery'),
       'care-bookings': () => this.saCareBookings(),
     };
     const content = await (viewFns[view] || viewFns.dashboard)();
@@ -337,14 +345,15 @@ async viewSuperAdminPanel(app, view) {
     await this.viewSuperAdminPanel(document.getElementById('app'),'admins');
   },
 
-  async saAccessManagement() {
+  async saAccessManagement(section) {
+    if(section&&section!=='access')return '';
     const safe = value => String(value ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;').replace(/'/g,'&#39;');
     const {data:profiles,error}=await window.supabase.from('user_profiles')
       .select('user_id,full_name,phone,role,admin_role,centre_id,status,created_at')
       .in('role',['admin','pharmacy','delivery','service_centre']).order('created_at',{ascending:false});
-    const {data:availableCentres}=await window.supabase.from('service_centres').select('id,name,category').is('auth_user_id',null).order('name');
+    const {data:availableCentres}=await window.supabase.from('service_centres').select('*').is('auth_user_id',null).order('name');
     return `<div><h2 style="font-size:var(--text-xl);color:#E2D9F3">🔐 Staff Access Control</h2>
-      <p style="color:rgba(167,139,250,.6);margin:8px 0 20px">Only the verified Super Admin can provision staff and service-centre accounts. Pharmacy and centre owners can register directly with verified email and password. Use the dedicated registration queues above. Other staff must first verify a dedicated email through customer registration. After approval, use email and password in the assigned staff portal. Verify identity before granting access. No SMS is required.</p>
+      <p style="color:rgba(167,139,250,.6);margin:8px 0 20px">Only the verified Super Admin can provision staff and service-centre accounts. Pharmacy and centre owners can register directly with verified email and password. Use the separate partner-management sections in the sidebar for registrations. Other staff must first verify a dedicated email through customer registration. After approval, use email and password in the assigned staff portal. Verify identity before granting access. No SMS is required.</p>
       <div class="sa-card" style="margin-bottom:var(--s-5)"><h3>Approve an existing staff account</h3>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:12px">
           <div><label>Registered email *</label><input class="sa-inp-dark" type="email" id="provision-email" placeholder="name@gmail.com"/></div>
@@ -352,7 +361,7 @@ async viewSuperAdminPanel(app, view) {
             <option value="delivery">Delivery Partner</option><option value="admin">Admin</option><option value="service_centre">Service Centre</option>
           </select></div>
           <div id="provision-admin-role" style="display:none"><label>Admin permission</label><select class="sa-inp-dark" id="provision-admin-value"><option value="support">Customer Care</option><option value="counsellor">Counsellor</option></select></div>
-          <div id="provision-centre-id" style="display:none"><label>Existing service centre *</label><select class="sa-inp-dark" id="provision-centre-value"><option value="">Select unassigned centre</option>${(availableCentres||[]).map(c=>`<option value="${safe(c.id)}">${safe(c.name)} — ${safe(c.category)}</option>`).join('')}</select></div>
+          <div id="provision-centre-id" style="display:none"><label>Existing service centre *</label><select class="sa-inp-dark" id="provision-centre-value"><option value="">Select unassigned centre</option>${(availableCentres||[]).filter(c=>!c.removed_at).map(c=>`<option value="${safe(c.id)}">${safe(c.name)} — ${safe(c.category)}</option>`).join('')}</select></div>
         </div>
         <button class="btn btn-p" style="margin-top:16px" onclick="A.saProvisionAccount()">Approve Existing Account</button>
       </div>
@@ -695,8 +704,8 @@ async viewSuperAdminPanel(app, view) {
               <button
                 class="sa-btn"
                 style="background:#DC2626"
-                onclick="A.saDeleteCentre('${c.id}')">
-                Delete
+                onclick="A.saDeleteCentre('${c.id}')" ${c.removed_at?'disabled':''}>
+                ${c.removed_at?'Removed':'Remove'}
               </button>
             </td>
 
@@ -853,30 +862,9 @@ async viewSuperAdminPanel(app, view) {
   // DELETE SERVICE CENTRE
   // =====================================================
   async saDeleteCentre(id) {
-    const confirmed = confirm(
-      'Are you sure you want to permanently delete this centre?'
-    );
-
-    if (!confirmed) return;
-
-    try {
-      const { error } = await window.supabase
-        .from('service_centres')
-        .delete()
-        .eq('id', id);
-
-      if (error) throw error;
-
-      this.toast('Service Centre deleted successfully!');
-
-      await this.viewSuperAdminPanel(
-        document.getElementById('app'),
-        'centres'
-      );
-
-    } catch (error) {
-      this.toast(error.message || 'Unable to delete centre.', 'error');
-    }
+    const {data,error}=await window.supabase.from('service_centres').select('category').eq('id',id).maybeSingle();
+    if(error||!data){this.toast('Centre not found. Refresh and retry.','error');return;}
+    await this.saRemovePartner(data.category,id);
   },
 }); // end superadmin mixin
 
