@@ -344,12 +344,12 @@ async viewSuperAdminPanel(app, view) {
       .in('role',['admin','pharmacy','delivery','service_centre']).order('created_at',{ascending:false});
     const {data:availableCentres}=await window.supabase.from('service_centres').select('id,name,category').is('auth_user_id',null).order('name');
     return `<div><h2 style="font-size:var(--text-xl);color:#E2D9F3">🔐 Staff Access Control</h2>
-      <p style="color:rgba(167,139,250,.6);margin:8px 0 20px">Only the verified Super Admin can provision staff and service-centre accounts. Centre owners register with verified email and password. Other staff must first verify a dedicated email through customer registration. After approval, use email and password in the assigned staff portal. Verify identity before granting access. No SMS is required.</p>
+      <p style="color:rgba(167,139,250,.6);margin:8px 0 20px">Only the verified Super Admin can provision staff and service-centre accounts. Pharmacy and centre owners can register directly with verified email and password. Use the dedicated registration queues above. Other staff must first verify a dedicated email through customer registration. After approval, use email and password in the assigned staff portal. Verify identity before granting access. No SMS is required.</p>
       <div class="sa-card" style="margin-bottom:var(--s-5)"><h3>Approve an existing staff account</h3>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:12px">
           <div><label>Registered email *</label><input class="sa-inp-dark" type="email" id="provision-email" placeholder="name@gmail.com"/></div>
           <div><label>Account type</label><select class="sa-inp-dark" id="provision-role" onchange="document.getElementById('provision-admin-role').style.display=this.value==='admin'?'block':'none';document.getElementById('provision-centre-id').style.display=this.value==='service_centre'?'block':'none'">
-            <option value="pharmacy">Pharmacy</option><option value="delivery">Delivery Partner</option><option value="admin">Admin</option><option value="service_centre">Service Centre</option>
+            <option value="delivery">Delivery Partner</option><option value="admin">Admin</option><option value="service_centre">Service Centre</option>
           </select></div>
           <div id="provision-admin-role" style="display:none"><label>Admin permission</label><select class="sa-inp-dark" id="provision-admin-value"><option value="support">Customer Care</option><option value="counsellor">Counsellor</option></select></div>
           <div id="provision-centre-id" style="display:none"><label>Existing service centre *</label><select class="sa-inp-dark" id="provision-centre-value"><option value="">Select unassigned centre</option>${(availableCentres||[]).map(c=>`<option value="${safe(c.id)}">${safe(c.name)} — ${safe(c.category)}</option>`).join('')}</select></div>
