@@ -56,8 +56,11 @@
             }else if(!staffSite)location.hash='#/';
           }
         } else if (sessionNow && !this._authBusy && !['TOKEN_REFRESHED','INITIAL_SESSION'].includes(event)) {
-          // Repeated SIGNED_IN events on tab focus must not erase a centre registration in progress.
-          if(event==='SIGNED_IN'&&location.hash==='#/centre-register'&&this.user?.id===sessionNow.user?.id)return;
+          // Supabase may emit SIGNED_IN again when a file picker or another window
+          // returns focus. The already-verified same user must not lose open forms.
+          // Actual account changes and recovery events still run the normal route guard.
+          const openReportForm=location.hash==='#/service-centre/bookings'&&document.querySelector?.('details[open] [data-report-panel] input[type=file]');
+          if(event==='SIGNED_IN'&&this.user?.id===sessionNow.user?.id&&this.user?.id&&(location.hash==='#/centre-register'||openReportForm))return;
           setTimeout(() => this.route(), 0);
         }
       });

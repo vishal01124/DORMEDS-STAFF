@@ -19,9 +19,11 @@ const sb={auth,from(table){
     return {data:owner?{role:'owner'}:null};
   }};
 }};
-const ctx={location,console,window:{DORMEDS_STAFF_PORTAL:true,supabase:sb,sessionStorage:{
+let authListener,routeCalls=0;
+auth.onAuthStateChange=fn=>{authListener=fn;};
+const ctx={location,console,setTimeout:fn=>{fn();},localStorage:{removeItem(){}},window:{DORMEDS_STAFF_PORTAL:true,supabase:sb,addEventListener(){},sessionStorage:{
   getItem:k=>storage.get(k),removeItem:k=>storage.delete(k)
-}},document:{getElementById:()=>({value:'test'})},DormedsApp};
+}},document:{getElementById:()=>({value:'test'}),querySelector:()=>({type:'file'})},DormedsApp};
 for(const name of ['secure-auth','superadmin'])vm.runInNewContext(fs.readFileSync(name+'.js','utf8'),ctx);
 (async()=>{
  const a=new DormedsApp();
@@ -39,6 +41,15 @@ for(const name of ['secure-auth','superadmin'])vm.runInNewContext(fs.readFileSyn
  location.hash='#/';profile.role='service_centre';await a.route();assert.equal(location.hash,'#/service-centre/bookings');
  location.hash='#/';err={name:'AuthRetryableFetchError'};await a.route();
  assert.equal(status,'Staff access unavailable');assert.equal(a.user,null);
- console.log('Staff routing, approval, owner restore and same-route login passed.');
+ err=null;
+ const b=new DormedsApp();b.viewStaffStatus=()=>{};
+ b.route=()=>{routeCalls++;};
+ await b.init();b.user={id:user.id};location.hash='#/service-centre/bookings';
+ const baseline=routeCalls;
+ authListener('SIGNED_IN',{user});assert.equal(routeCalls,baseline,'File picker focus must not replace open report forms');
+ authListener('TOKEN_REFRESHED',{user});assert.equal(routeCalls,baseline);
+ authListener('SIGNED_IN',{user:{id:'different'}});assert.equal(routeCalls,baseline+1,'Different user must rerun role guard');
+ authListener('PASSWORD_RECOVERY',{user});assert.equal(routeCalls,baseline+2,'Recovery must rerun route');
+ console.log('Staff routing, approval, owner restore, same-route login and file-picker focus regression passed.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 
