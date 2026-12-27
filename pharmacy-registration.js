@@ -162,8 +162,9 @@ P.submitPharmacyApplication=async function(form){
 
 // Super Admin: owner authorization is also enforced by database RPCs.
 const oldAccess=P.saAccessManagement;
-P.saAccessManagement=async function(){
+P.saAccessManagement=async function(section){
  const old=await oldAccess.apply(this,arguments);
+ if(section&&section!=='pharmacy')return old;
  try{
   const {data,error}=await window.supabase.from('pharmacy_registration_requests').select('*').order('created_at',{ascending:false});
   if(error)throw error;
