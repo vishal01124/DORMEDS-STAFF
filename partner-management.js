@@ -10,6 +10,73 @@ const card=(title,html)=>'<section class="sa-card" style="margin-bottom:16px"><h
 const refresh='<button class="btn btn-g btn-sm" onclick="A.route()">Refresh</button>';
 const err=()=>'<p role="alert">Unable to load this section. Apply migration 019 if not yet installed, or retry the connection.</p>'+refresh;
 const row=(title,sub,status,kind,id,removed)=>'<article class="card" style="margin:10px 0;padding:16px"><h3>'+esc(title)+'</h3><p>'+esc(sub)+'</p><p><strong>'+esc(status)+'</strong></p>'+(!removed?'<button class="btn btn-g btn-sm" style="color:#e34e5f" data-kind="'+esc(kind)+'" data-id="'+esc(id)+'" onclick="A.saRemovePartner(this.dataset.kind,this.dataset.id,this)">Remove partner</button>':'<p>Archived · not available to customers</p>')+'</article>';
+// Pharmacy inspection uses the approved request linked by pharmacy_id, not an email guess.
+const pharmacyDate=v=>v&&Number.isFinite(Date.parse(v))?new Date(v).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}):'Not recorded';
+const detail=(title,value)=>'<div style="min-width:0"><dt style="font-size:12px;color:#B1A9C8">'+esc(title)+'</dt><dd style="margin:4px 0 0;overflow-wrap:anywhere;color:#F1F5F9">'+esc(value||'Not recorded')+'</dd></div>';
+P.saPharmacyDirectory=async function(){
+ const sb=window.supabase;
+ const [list,applications,accounts]=await Promise.all([
+  sb.from('partner_pharmacies').select('id,owner_user_id,name,address,phone,latitude,longitude,active,is_open,open_until,created_at,removed_at').order('name'),
+  sb.from('pharmacy_registration_requests').select('id,pharmacy_id,applicant_user_id,email,owner_name,licence_reference,name,address,phone,latitude,longitude,created_at,reviewed_at').eq('status','approved').order('reviewed_at',{ascending:false}),
+  sb.from('user_profiles').select('user_id,full_name,role,status').eq('role','pharmacy').order('full_name')
+ ]);
+ if(list.error)throw list.error;
+ const rows=list.data||[],approved=new Map(),profiles=new Map((accounts.data||[]).map(u=>[u.user_id,u]));
+ for(const r of applications.data||[]) if(r.pharmacy_id&&!approved.has(r.pharmacy_id))approved.set(r.pharmacy_id,r);
+ const state=p=>p.removed_at?'archived':p.active?'active':'inactive';
+ const count=k=>rows.filter(p=>state(p)===k).length;
+ const badge=(label,kind)=>'<span style="font-size:12px;font-weight:700;border:1px solid '+(kind==='active'?'#22C55E':kind==='inactive'?'#F59E0B':'#8B5CF6')+';color:'+(kind==='active'?'#86EFAC':kind==='inactive'?'#FCD34D':'#C4B5FD')+';background:rgba(0,0,0,.18);padding:5px 10px;border-radius:999px;white-space:nowrap">'+esc(label)+'</span>';
+ const cards=rows.map(p=>{
+  const r=approved.get(p.id),u=profiles.get(p.owner_user_id),k=state(p),verified=!!r?.licence_reference;
+  const owner=r?.owner_name||u?.full_name||'Not recorded';
+  const enabled=u?.status==='active';
+  const open=p.active&&enabled&&p.is_open&&Date.parse(p.open_until)>Date.now();
+  const searchable=[p.name,p.id,p.address,p.phone,owner,r?.email,r?.licence_reference].filter(Boolean).join(' ').toLowerCase();
+  const coords=Number.isFinite(p.latitude)&&Number.isFinite(p.longitude)?p.latitude+', '+p.longitude:'';
+  const headline=k==='active'?'Active':k==='inactive'?'Inactive':'Archived';
+  return '<article data-pharmacy-entry data-state="'+k+'" data-search="'+esc(searchable)+'" class="card" style="padding:16px;margin:10px 0;background:#100D20;color:#F1F5F9;border-color:#312947">'+
+    '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap"><div style="flex:1;min-width:150px"><h3 style="margin:0 0 6px;color:#F1F5F9;font-size:18px">'+esc(p.name)+'</h3><p style="color:#B1A9C8;overflow-wrap:anywhere">'+esc(p.address)+'</p><p style="margin-top:7px;overflow-wrap:anywhere">Licence: '+esc(verified?r.licence_reference:applications.error?'Unable to load':'Not recorded')+'</p></div><div style="display:flex;gap:6px;flex-wrap:wrap">'+badge(headline,k)+(k==='active'&&!enabled?badge('Staff access unavailable','inactive'):'')+'</div></div>'+
+    '<details style="margin-top:12px;border-top:1px solid #312947;padding-top:12px"><summary style="cursor:pointer;font-weight:700;color:#93C5FD;padding:5px 0">Inspect full pharmacy details</summary>'+
+    '<dl style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr));gap:14px;padding:14px 0">'+
+    detail('Pharmacy ID',p.id)+detail('Application ID',r?.id)+detail('Owner / responsible pharmacist',owner)+detail('Registered email',r?.email)+detail('Drug licence reference',r?.licence_reference)+detail('Public contact number',p.phone)+detail('Staff account status',accounts.error?'Unable to load':u?.status||'Not available')+detail('Current pharmacy address',p.address)+detail('Map coordinates',coords)+detail('Application submitted (IST)',pharmacyDate(r?.created_at))+detail('Approval date (IST)',pharmacyDate(r?.reviewed_at))+detail('Directory created (IST)',pharmacyDate(p.created_at))+detail('Opening status',open?'Reported open':'Closed / not reported open')+
+    (r?detail('Original application pharmacy name',r.name)+detail('Original application address',r.address)+detail('Original application contact',r.phone)+detail('Original application map coordinates',Number.isFinite(r.latitude)&&Number.isFinite(r.longitude)?r.latitude+', '+r.longitude:''):'')+
+    (p.removed_at?detail('Archived (IST)',pharmacyDate(p.removed_at)):'')+'</dl>'+
+    (!verified?'<p style="color:#FCD34D">No linked approved licence record is available. Verify the licence independently; do not assume it was verified.</p>':'<p style="color:#B1A9C8">Licence reference from the approved application; the platform does not independently verify its validity.</p>')+
+    (coords?'<a style="display:inline-block;color:#93C5FD;margin:12px 0" href="https://www.google.com/maps/search/?api=1&amp;query='+encodeURIComponent(coords)+'" target="_blank" rel="noopener noreferrer">Open pharmacy location in Google Maps</a>':'')+
+    '</details><div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px">'+
+    (k==='archived'?'<p style="color:#C4B5FD">Archived — cannot be reactivated here.</p>':
+    '<button type="button" class="btn '+(k==='active'?'btn-g':'btn-p')+' btn-sm" data-id="'+esc(p.id)+'" data-name="'+esc(p.name)+'" data-active="'+(k==='active'?'false':'true')+'" onclick="A.saSetPharmacyActive(this)" '+(k==='inactive'&&!enabled?'disabled title="Active approved staff account required"':'')+'>'+(k==='active'?'Deactivate':'Activate')+'</button><button type="button" class="btn btn-g btn-sm" style="color:#FCA5A5" data-kind="pharmacy" data-id="'+esc(p.id)+'" onclick="A.saRemovePartner(this.dataset.kind,this.dataset.id,this)">Remove partner</button>')+'</div></article>';
+ }).join('');
+ return card('Registered pharmacies ('+rows.length+')','<div id="dm-pharmacy-directory" style="color:#F1F5F9"><div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0">'+badge(count('active')+' active','active')+badge(count('inactive')+' inactive','inactive')+badge(count('archived')+' archived','archived')+'</div>'+
+  '<p style="color:#B1A9C8;margin-bottom:12px">Deactivate to hide a pharmacy from customer search and new stock availability without deleting its records. Remove partner also revokes staff access.</p>'+
+  '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-bottom:12px"><label style="flex:2;min-width:180px;color:#E2D9F3">Search pharmacies<input id="dm-pharmacy-directory-search" class="sa-inp-dark" type="search" placeholder="Name, licence, owner, email, ID…" oninput="A.saFilterPharmacies()"></label><label style="flex:1;min-width:130px;color:#E2D9F3">Status<select id="dm-pharmacy-directory-status" class="sa-inp-dark" onchange="A.saFilterPharmacies()"><option value="all">All pharmacies</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="archived">Archived</option></select></label>'+refresh+'</div>'+
+  (applications.error||accounts.error?'<p role="alert" style="color:#FCD34D">Some registration or staff details could not be loaded. Refresh to retry.</p>':'')+
+  '<p id="dm-pharmacy-directory-count" role="status" style="color:#B1A9C8">'+rows.length+' pharmacies</p><p id="dm-pharmacy-directory-action" role="status"></p>'+
+  (cards||'<p style="padding:15px 0;color:#B1A9C8">No registered pharmacies yet. Approved applicants will appear here.</p>')+'</div>');
+};
+P.saFilterPharmacies=function(){
+ const root=byId('dm-pharmacy-directory');if(!root)return;
+ const q=(byId('dm-pharmacy-directory-search')?.value||'').trim().toLowerCase(),state=byId('dm-pharmacy-directory-status')?.value||'all';
+ let visible=0;
+ for(const node of root.querySelectorAll('[data-pharmacy-entry]')){
+  const show=(state==='all'||node.dataset.state===state)&&node.dataset.search.includes(q);
+  node.hidden=!show;node.style.display=show?'':'none';if(show)visible++;
+ }
+ say('dm-pharmacy-directory-count',visible+' matching pharmacies');
+};
+P.saSetPharmacyActive=async function(button){
+ const id=button?.dataset.id,active=button?.dataset.active==='true';
+ if(!id||!['true','false'].includes(button.dataset.active)||this._pharmacyActiveBusy)return;
+ if(!window.confirm(active?'Activate this pharmacy? Verify its licence and staff account before making it discoverable.':'Deactivate this pharmacy? It will no longer appear in customer searches. Its records and staff account will be retained.'))return;
+ this._pharmacyActiveBusy=true;button.disabled=true;
+ try{
+  const {data,error}=await window.supabase.from('partner_pharmacies').update({active,is_open:false,open_until:null}).eq('id',id).is('removed_at',null).eq('active',!active).select('id,active,is_open,open_until').maybeSingle();
+  if(error)throw error;
+  if(!data||data.id!==id||data.active!==active||data.is_open||data.open_until!==null)throw Error('Change was not confirmed. Refresh before retrying.');
+  this.toast(active?'Pharmacy activated. Staff must mark it open separately.':'Pharmacy deactivated. Customer listing hidden.','success');await this.route();
+ }catch(e){say('dm-pharmacy-directory-action',e.message||'Unable to save status. Refresh before retrying.');this.toast('Pharmacy status not confirmed.','error');}
+ finally{this._pharmacyActiveBusy=false;button.disabled=false;}
+};
 P.saPartnerManagement=async function(kind){
  if(!Object.hasOwn(labels,kind))return '';
  const sb=window.supabase;
@@ -22,11 +89,12 @@ P.saPartnerManagement=async function(kind){
    card('Registered delivery partners ('+partners.filter(p=>p.status==='active'&&!p.partner_removed_at).length+' active)',partners.map(p=>row(p.full_name,p.contact_phone||p.phone||'',p.partner_removed_at?'Removed':p.status,'delivery',p.user_id,p.partner_removed_at)).join('')||'<p>No registered delivery partners.</p>')+
    card('Manually approve an existing verified email','<p>Use a dedicated verified delivery account. Verify the partner before approval.</p><form onsubmit="event.preventDefault();A.saManualDelivery(this)">'+field('Email','email','email','required maxlength="254"')+'<button type="submit" class="btn btn-p">Approve delivery partner</button><p id="dm-delivery-manual-status" role="status"></p></form><p>New partners can apply through <a href="#/delivery-register">Delivery registration</a>.</p>');
   }
-  const listings=kind==='pharmacy'?await sb.from('partner_pharmacies').select('*').order('name'):await sb.from('service_centres').select('*').eq('category',kind).order('name');
+  if(kind==='pharmacy'){const requests=await this.saAccessManagement(kind);try{return await this.saPharmacyDirectory()+requests;}catch(e){return card('Registered pharmacies',err())+requests;}}
+  const listings=await sb.from('service_centres').select('*').eq('category',kind).order('name');
   const requests=await this.saAccessManagement(kind);
   if(listings.error)return card('Registered '+labels[kind].toLowerCase(),err())+requests;
   const records=listings.data||[],today=new Date(Date.now()+19800000).toISOString().slice(0,10);
-  const isActive=p=>!p.removed_at&&(kind==='pharmacy'?p.active:p.subscription_status==='active'&&p.subscription_end>=today);
+  const isActive=p=>!p.removed_at&&(p.subscription_status==='active'&&p.subscription_end>=today);
   return card('Registered '+labels[kind].toLowerCase()+' ('+records.filter(isActive).length+' listed)',refresh+'<p>Remove a partner to stop new customer discovery and revoke staff access. Past booking records are retained.</p>'+
     (records.map(p=>row(p.name,[p.address,p.phone].filter(Boolean).join(' · '),p.removed_at?'Removed':isActive(p)?'Listed':'Not listed',kind,p.id,p.removed_at)).join('')||'<p>No partners registered yet.</p>'))+requests;
  }catch(e){return card(labels[kind],err());}
