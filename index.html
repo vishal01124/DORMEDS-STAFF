@@ -52,7 +52,7 @@
   <script>window.DORMEDS_STAFF_PORTAL = true;</script>
   <script src="data.js"></script>
   <script src="app.js?v=staff-split1"></script>
-  <script src="secure-auth.js?v=staff-session31"></script>
+  <script src="secure-auth.js?v=staff-session34"></script>
   <script src="services.js?v=staff-split1"></script>
   <script src="admin.js"></script>
   <script src="bpt.js"></script>
@@ -66,9 +66,9 @@
   <script src="subscriptions.js?v=staff-split1"></script>
   <script src="pharmacy-nearby.js?v=live-inventory32"></script>
   <script src="medicine-comparison.js?v=live-inventory32"></script>
-  <script src="guest-customer.js?v=staff-session31"></script>
-  <script src="centre-registration.js?v=staff-session31"></script>
-  <script src="pharmacy-registration.js?v=staff-session31"></script>
+  <script src="guest-customer.js?v=staff-session34"></script>
+  <script src="centre-registration.js?v=staff-session34"></script>
+  <script src="pharmacy-registration.js?v=staff-session34"></script>
   <script src="partner-management.js?v=pharmacy-directory29"></script>
   <script src="medicine-orders.js?v=realorders1"></script>
 
@@ -84,7 +84,7 @@
     const supabaseUrl = 'https://qnykfkkppeolnmahwtfz.supabase.co';
     const supabaseKey = 'sb_publishable_GkgFOJiLgjxr3Vn9oXIYPg_CF1pfvaS';
     // Isolate current staff sessions from stale tabs running legacy automatic logout code.
-    window.supabase = createClient(supabaseUrl, supabaseKey, { auth: { flowType: "pkce", detectSessionInUrl: true, storageKey: "dormeds-staff-auth-v2" } });
+    window.supabase = createClient(supabaseUrl, supabaseKey, { auth: { flowType: "pkce", detectSessionInUrl: true, storageKey: "dormeds-staff-auth-v3" } });
     console.log('DORMEDS Supabase initialized');
     window.startDormeds?.();
   </script>
