@@ -127,7 +127,12 @@
       (list.length?'<div class="dm-compare-grid">'+list.map(card).join('')+'</div>':'<div class="dm-compare-empty"><strong>No '+(filter==='open'?'open ':'')+'partner pharmacies reporting matching stock.</strong><p class="dm-compare-note">Try the exact brand, strength, or a different search. This does not mean the medicine is unavailable everywhere.</p></div>')+
       '<p class="dm-compare-note">Only approved DORMEDS partners with stock reported in the last 24 hours. Prices are pharmacy-reported per listed pack, not including delivery fees. Distances are straight-line; times are rough estimates, not a delivery promise. Confirm stock, prescription requirements and charges with the pharmacy.</p>';
   };
-  // Staff inventory: legacy stock is preserved and may be edited to add the missing price/pack.
+  // Only real stock for the assigned pharmacy is published to customer search.
+  const freshStock=s=>Number(s.quantity)>0&&Date.parse(s.updated_at)>Date.now()-86400000;
+  const stockStatus=s=>Number(s.quantity)===0?'Out of stock — hidden':freshStock(s)?'Searchable by nearby customers':'Needs stock confirmation — hidden';
+  const originalInventory=P.phInventory,originalPricing=P.phPricing;
+  P.phInventory=function(){return window.DORMEDS_STAFF_PORTAL===true?'':originalInventory.apply(this,arguments);};
+  P.phPricing=function(){return window.DORMEDS_STAFF_PORTAL===true?'':originalPricing.apply(this,arguments);};
   const oldStaff=P.loadPartnerStaff;
   P.loadPartnerStaff=async function(){
     const root=byId('partner-staff-panel'), user=this.user?.id;
@@ -146,10 +151,21 @@
       }
       this._dmStockRows={root,user,rows:stock||[]};
       root.innerHTML='<h4>'+esc(p.name)+'</h4><p>'+(p.is_open&&Date.parse(p.open_until)>Date.now()?'Reported open':'Not reported open')+'</p><button class="btn btn-p btn-sm" onclick="A.setPartnerOpen(true)">Mark open for 12 hours</button> <button class="btn btn-g btn-sm" onclick="A.setPartnerOpen(false)">Mark closed</button>'+
-        '<form id="dm-priced-stock-form" onsubmit="event.preventDefault();A.savePricedPartnerStock(this)" style="margin:12px 0;display:grid;gap:8px"><label>Exact medicine name, strength & form<input class="inp" name="medicine" required maxlength="200" placeholder="Brand, strength, tablet/syrup"></label><label>Available packs (0 if unavailable)<input class="inp" name="quantity" type="number" required min="0" max="2147483647" step="1"></label><label>Selling price (₹ per listed pack)<input class="inp" name="price" type="number" required min="0.01" max="1000000" step="0.01"></label><label>Pack size / unit<input class="inp" name="pack" required maxlength="80" placeholder="e.g. strip of 10 tablets, 100 ml bottle"></label><button class="btn btn-p" type="submit">Save live stock & price</button></form>'+
-        '<p class="dm-compare-note">Customers see fresh stock and prices for 24 hours. Update or confirm them daily.</p>'+
-        ((stock||[]).map((s,i)=>'<div class="card" style="padding:12px;margin:8px 0"><strong>'+esc(s.medicine_name)+'</strong><p>'+esc(s.quantity)+' available packs · '+(s.selling_price!=null?esc(money(s.selling_price))+' / '+esc(s.pack_label):'Price not set')+'</p><small>Updated '+esc(new Date(s.updated_at).toLocaleString())+'</small><br><button class="btn btn-g btn-sm" onclick="A.editPricedPartnerStock('+i+')">Edit / refresh</button></div>').join('')||'<p>No live stock reports.</p>');
+        '<form id="dm-priced-stock-form" onsubmit="event.preventDefault();A.savePricedPartnerStock(this)" style="margin:12px 0;display:grid;gap:8px"><label>Medicine name, generic name, strength &amp; form<input class="inp" name="medicine" required maxlength="200" placeholder="e.g. Brand (generic) 500 mg tablet"></label><label>Available packs (0 hides from customer search)<input class="inp" name="quantity" type="number" required min="0" max="2147483647" step="1"></label><label>Selling price (₹ per listed pack)<input class="inp" name="price" type="number" required min="0.01" max="1000000" step="0.01"></label><label>Pack size / unit<input class="inp" name="pack" required maxlength="80" placeholder="e.g. strip of 10 tablets, 100 ml bottle"></label><button class="btn btn-p" type="submit">Save medicine to live inventory</button></form>'+
+        '<p class="dm-compare-note">Saved medicines become searchable by nearby customers when in stock. Confirm actual sellable, unexpired stock and price daily (reports expire after 24 hours).</p>'+
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:16px 0"><strong>'+(stock||[]).length+' medicines · '+(stock||[]).filter(freshStock).length+' searchable</strong><button class="btn btn-g btn-sm" onclick="A.loadPartnerStaff()">Refresh inventory</button></div>'+
+        '<label>Search your inventory<input class="inp" type="search" placeholder="Medicine name" oninput="A.filterLiveInventory(this.value)"></label><div id="dm-live-inventory-list">'+
+        ((stock||[]).map((s,i)=>'<div class="card" data-stock-row="'+i+'" style="padding:12px;margin:8px 0"><strong>'+esc(s.medicine_name)+'</strong><p>'+esc(s.quantity)+' available packs · '+(s.selling_price!=null?esc(money(s.selling_price))+' / '+esc(s.pack_label):'Price not set')+'</p><p><strong>'+esc(stockStatus(s))+'</strong></p><small>Updated '+esc(new Date(s.updated_at).toLocaleString())+'</small><br><button class="btn btn-g btn-sm" onclick="A.editPricedPartnerStock('+i+')">Edit / refresh</button></div>').join('')||'<p>No medicines yet. Add your first actual medicine above.</p>')+'</div>';
     }catch{if(still())root.textContent='Unable to load live inventory.';}
+  };
+  P.filterLiveInventory=function(q){
+    const state=this._dmStockRows,list=byId('dm-live-inventory-list');
+    if(!list||!state||state.root!==byId('partner-staff-panel')||state.user!==this.user?.id)return;
+    const term=String(q||'').trim().toLowerCase();
+    list.querySelectorAll('[data-stock-row]').forEach(el=>{
+      const row=state.rows[Number(el.dataset.stockRow)];
+      el.hidden=!row||!row.medicine_name.toLowerCase().includes(term);
+    });
   };
   P.editPricedPartnerStock=function(i){
     const state=this._dmStockRows, form=byId('dm-priced-stock-form');
@@ -165,7 +181,7 @@
     try{
       const {error}=await window.supabase.rpc('dormeds_partner_set_priced_stock',{p_name:f.medicine.value.trim(),p_quantity:Number(f.quantity.value),p_price:Number(f.price.value),p_pack:f.pack.value.trim()});
       if(error)throw error;
-      this.toast('Live stock & price saved','success');await this.loadPartnerStaff();
+      this.toast('Medicine saved to live inventory','success');await this.loadPartnerStaff();
     }catch{this.toast('Stock update failed. Check your pharmacy approval and database migration.','error');}
     finally{this._dmSavingStock=false;button.disabled=false;}
   };
