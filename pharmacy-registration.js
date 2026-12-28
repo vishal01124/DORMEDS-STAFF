@@ -91,7 +91,7 @@ P.savePharmacyPassword=async function(form){
   const profile=await this._refreshAuthenticatedProfile();
   if(!profile||!['customer','pharmacy'].includes(profile.role))throw Error('Open a valid pharmacy password reset link.');
   const {error}=await window.supabase.auth.updateUser({password:form.elements.password.value});if(error)throw error;
-  await window.supabase.auth.signOut();this._pharmacyAuthMode='login';location.hash='#/pharmacy-register';this.toast('Password saved. Sign in again.','success');
+  await window.supabase.auth.signOut({scope:'local'});this._pharmacyAuthMode='login';location.hash='#/pharmacy-register';this.toast('Password saved. Sign in again.','success');
  }catch(e){say(msg,e.message||'Unable to save password.');}
  finally{this._authBusy=false;btn.disabled=false;}
 };
