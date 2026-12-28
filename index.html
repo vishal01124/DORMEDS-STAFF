@@ -52,11 +52,11 @@
   <script>window.DORMEDS_STAFF_PORTAL = true;</script>
   <script src="data.js"></script>
   <script src="app.js?v=staff-split1"></script>
-  <script src="secure-auth.js?v=partner-admin27"></script>
+  <script src="secure-auth.js?v=staff-session31"></script>
   <script src="services.js?v=staff-split1"></script>
   <script src="admin.js"></script>
   <script src="bpt.js"></script>
-  <script src="superadmin.js?v=staff-session30"></script>
+  <script src="superadmin.js?v=staff-session31"></script>
   <script src="reminders.js"></script>
   <script src="upgrade.js"></script>
   <script src="nearby-centres.js?v=staff-split1"></script>
@@ -66,9 +66,9 @@
   <script src="subscriptions.js?v=staff-split1"></script>
   <script src="pharmacy-nearby.js?v=partner-admin27"></script>
   <script src="medicine-comparison.js?v=compare25"></script>
-  <script src="guest-customer.js?v=staff-split1"></script>
-  <script src="centre-registration.js?v=partner-admin27"></script>
-  <script src="pharmacy-registration.js?v=pharmacy-signup28"></script>
+  <script src="guest-customer.js?v=staff-session31"></script>
+  <script src="centre-registration.js?v=staff-session31"></script>
+  <script src="pharmacy-registration.js?v=staff-session31"></script>
   <script src="partner-management.js?v=pharmacy-directory29"></script>
 
   <script>
@@ -82,7 +82,8 @@
     import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm';
     const supabaseUrl = 'https://qnykfkkppeolnmahwtfz.supabase.co';
     const supabaseKey = 'sb_publishable_GkgFOJiLgjxr3Vn9oXIYPg_CF1pfvaS';
-    window.supabase = createClient(supabaseUrl, supabaseKey, { auth: { flowType: "pkce", detectSessionInUrl: true, storageKey: "dormeds-staff-auth-v1" } });
+    // Isolate current staff sessions from stale tabs running legacy automatic logout code.
+    window.supabase = createClient(supabaseUrl, supabaseKey, { auth: { flowType: "pkce", detectSessionInUrl: true, storageKey: "dormeds-staff-auth-v2" } });
     console.log('DORMEDS Supabase initialized');
     window.startDormeds?.();
   </script>
