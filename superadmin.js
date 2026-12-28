@@ -334,17 +334,55 @@ async viewSuperAdminPanel(app, view) {
     const { data: admins, error } = await window.supabase.from('user_profiles')
       .select('user_id,full_name,phone,role,admin_role,status,created_at')
       .eq('role','admin').order('created_at',{ascending:false});
-    if(error) return '<div class="sa-card"><h2>Admin Users</h2><p>'+String(error.message)+'</p></div>';
+    if(error) return '<div class="sa-card"><h2>Admin Users</h2><p>'+safe(error.message)+'</p></div>';
     return `<div><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:var(--s-5)">
       <div><h2 style="font-size:var(--text-xl);color:#E2D9F3">Admin Users</h2><p style="color:rgba(167,139,250,.6)">Database-backed admin accounts</p></div>
-      <button class="btn btn-p btn-sm" onclick="location.hash='#/super-admin/access'">+ Provision Admin</button></div>
+      <button class="btn btn-g btn-sm" onclick="location.hash='#/super-admin/access'">Approve existing account</button></div>
+      <section class="sa-card" style="margin-bottom:20px"><h3>Create staff admin</h3>
+      <p style="margin:8px 0 16px">Create a dedicated staff email and initial password. The staff member can sign in immediately after creation. No public staff-admin registration is required.</p>
+      <form id="dm-create-staff-admin" onsubmit="event.preventDefault();A.saCreateAdmin(this)">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px">
+          <label>Staff full name<input class="sa-inp-dark" name="full_name" required maxlength="120" autocomplete="off"></label>
+          <label>Staff email<input class="sa-inp-dark" name="email" type="email" required maxlength="254" autocomplete="off"></label>
+          <label>Admin permission<select class="sa-inp-dark" name="admin_role" required><option value="support">Customer Care</option><option value="counsellor">Patient Counsellor</option></select></label>
+          <label>Initial password<input class="sa-inp-dark" name="password" type="password" required minlength="12" maxlength="72" autocomplete="new-password"></label>
+          <label>Confirm password<input class="sa-inp-dark" name="confirm_password" type="password" required minlength="12" maxlength="72" autocomplete="new-password"></label>
+        </div>
+        <label style="display:flex;gap:8px;align-items:flex-start;margin:16px 0"><input type="checkbox" name="identity_verified" required> I have verified the staff member's identity and control of this dedicated email address.</label>
+        <p style="font-size:12px;margin:8px 0">Use a unique password of at least 12 characters. Share it privately with the staff member; DORMEDS does not send or display the password after creation.</p>
+        <p id="dm-create-staff-admin-message" role="status" style="margin:8px 0"></p>
+        <button class="btn btn-p" type="submit">Create staff admin account</button>
+      </form></section>
       <div class="sa-table-wrap"><table class="sa-table"><thead><tr><th>Name</th><th>Mobile</th><th>Role</th><th>Status</th><th>Created</th><th>Action</th></tr></thead><tbody>
       ${(admins||[]).map(a=>`<tr><td>${safe(a.full_name)}</td><td>${safe(a.phone)}</td><td>${safe(a.admin_role||'admin')}</td><td>${safe(a.status)}</td><td>${a.created_at?new Date(a.created_at).toLocaleDateString('en-IN'):'—'}</td><td><button class="btn btn-g btn-sm" onclick="A.saSetProfileStatus('${a.user_id}','${a.status==='active'?'disabled':'active'}')">${a.status==='active'?'Disable':'Activate'}</button></td></tr>`).join('')}</tbody></table></div></div>`;
   },
 
-  saShowCreateAdmin() { location.hash = '#/super-admin/access'; },
+  saShowCreateAdmin() { location.hash = '#/super-admin/admins'; },
 
-  saCreateAdmin() { location.hash='#/super-admin/access'; },
+  async saCreateAdmin(form) {
+    if(!form){this.saShowCreateAdmin();return;}
+    if(this._creatingStaffAdmin||form!==document.getElementById('dm-create-staff-admin')||!form.reportValidity())return;
+    const fields=form.elements, msg=document.getElementById('dm-create-staff-admin-message');
+    const email=fields.email.value.trim().toLowerCase(), full_name=fields.full_name.value.trim();
+    const password=fields.password.value, admin_role=fields.admin_role.value;
+    const say=text=>{if(msg)msg.textContent=text;};
+    if(!full_name||password.length<12||new TextEncoder().encode(password).length>72||password!==fields.confirm_password.value||!['support','counsellor'].includes(admin_role)||!fields.identity_verified.checked){say('Check the staff details, verification and matching passwords (at least 12 characters, at most 72 bytes).');return;}
+    if(!window.confirm('Create '+email+' as '+(admin_role==='support'?'Customer Care':'Patient Counsellor')+'?'))return;
+    this._creatingStaffAdmin=true;
+    const button=form.querySelector('button[type=submit]');button.disabled=true;say('Creating staff account…');
+    const errors={email_exists:'This email is already registered. No existing password was changed. Use a dedicated new email or approve the existing account.',owner_required:'Only the verified Super Admin may create staff admins.',authentication_required:'Sign in again as Super Admin.',invalid_fields:'Check the name, email, password and selected role.',create_failed:'Could not create this account. Check the email and password requirements.',approval_failed:'Role assignment failed and the new account was rolled back.',creation_status_unknown:'Could not confirm the outcome. Check Admin Users and Supabase Authentication before retrying.',function_not_configured:'The secure backend is not configured yet.'};
+    try{
+      const {data,error}=await window.supabase.functions.invoke('create-staff-admin',{body:{email,full_name,password,admin_role,identity_verified:true}});
+      if(error||!data?.success||!data?.user_id){
+        let code=data?.code;
+        if(error?.context?.json)try{code=(await error.context.json())?.code;}catch{}
+        say(errors[code]||'Creation could not be confirmed. Check that the create-staff-admin Edge Function is deployed and review Admin Users before retrying.');return;
+      }
+      form.reset();this.toast('Staff admin account created. They can now sign in.','success');
+      if(location.hash==='#/super-admin/admins')await this.route();
+    }catch{say('Creation could not be confirmed. Check Admin Users before retrying.');}
+    finally{fields.password.value='';fields.confirm_password.value='';button.disabled=false;this._creatingStaffAdmin=false;}
+  },
 
   async saSetProfileStatus(userId,status) {
     const {error}=await window.supabase.from('user_profiles').update({status}).eq('user_id',userId);
