@@ -3,6 +3,14 @@ class DormedsApp {
   toast(){}
   viewStaffLanding(){throw Error('Unexpected landing');}
 }
+// Supabase uses the storage key for both persisted sessions and cross-tab
+// auth broadcasts; do not let stale v1 clients observe a newly signed-in user.
+const html=fs.readFileSync('index.html','utf8');
+assert.match(html,/storageKey:\s*"dormeds-staff-auth-v2"/);
+assert.doesNotMatch(html,/storageKey:\s*"dormeds-staff-auth-v1"/);
+for(const name of ['secure-auth','superadmin','guest-customer','centre-registration','pharmacy-registration']){
+  assert.doesNotMatch(fs.readFileSync(name+'.js','utf8'),/\.signOut\(\s*\)/,name+' must not revoke sessions globally');
+}
 const user={id:'staff'},location={hash:'#/'},storage=new Map();
 let owner=false,profile=null,err=null,signOutCalls=0;
 const auth={
