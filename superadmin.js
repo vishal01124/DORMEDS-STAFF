@@ -142,7 +142,7 @@ Object.assign(DormedsApp.prototype, {
 
 async saLogout() {
     if (window.supabase) {
-      await window.supabase.auth.signOut();
+      await window.supabase.auth.signOut({scope:'local'});
     }
 
     this.toast('Super Admin session ended.', 'info');
