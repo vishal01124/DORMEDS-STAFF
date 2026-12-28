@@ -224,9 +224,15 @@
   const dash=P.viewDash;
   P.viewDash=function(app,role,v,p){
     dash.apply(this,arguments);
-    if(role==='pharmacy'&&['home','inventory'].includes(v)){
+    if(role==='pharmacy'&&['home','inventory','pricing'].includes(v)){
       const body=app.querySelector('.main-body');
-      if(body){body.insertAdjacentHTML('afterbegin',card('Live pharmacy directory & stock','<div id="partner-staff-panel">Loading…</div><p style="font-size:12px">The legacy inventory below is demo-only; only this live panel updates patient search.</p>'));this.loadPartnerStaff();}
+      if(body){
+        const panel=card(v==='pricing'?'Live inventory & pricing':'Live pharmacy inventory','<div id="partner-staff-panel">Loading…</div>');
+        // Inventory and pricing must not offer a second browser-local demo editor.
+        if(v==='home')body.insertAdjacentHTML('afterbegin',panel);
+        else body.innerHTML=panel;
+        this.loadPartnerStaff();
+      }
     }
   };
   P.loadPartnerStaff=async function(){
