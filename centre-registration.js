@@ -78,7 +78,7 @@ P.updateCentrePassword=async function(form){
   const {error}=await window.supabase.auth.updateUser({password});
   if(error)throw error;
   this.toast('Password saved. Use your email and new password to sign in.','success');
-  await window.supabase.auth.signOut();
+  await window.supabase.auth.signOut({scope:'local'});
   this._centreAuthMode='login';
   location.hash='#/login/service-centre';
  }catch(e){show(msg,e.message||'Could not save password. Request a fresh password reset link.');}
