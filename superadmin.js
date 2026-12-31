@@ -12,6 +12,8 @@ Object.assign(DormedsApp.prototype, {
   async routeSuperAdmin(app, view) {
   const sb = window.supabase;
   const requestedHash=location.hash;
+  const guardId=this._saRenderId=(this._saRenderId||0)+1;
+  const still=()=>location.hash===requestedHash&&this._saRenderId===guardId;
 
   if (!sb) {
     this.viewSuperAdminLogin(app);
@@ -20,7 +22,7 @@ Object.assign(DormedsApp.prototype, {
 
   const { data: { session }, error } = await sb.auth.getSession();
 
-  if(location.hash!==requestedHash)return;
+  if(!still())return;
   if(error){this.viewStaffStatus('Unable to verify Super Admin session','Reconnect and retry. Your session has not been deliberately signed out.',true);return;}
   if (!session) {
     this.viewSuperAdminLogin(app);
@@ -34,17 +36,23 @@ Object.assign(DormedsApp.prototype, {
     .eq('role', 'owner')
     .maybeSingle();
 
-  if(location.hash!==requestedHash)return;
+  if(!still())return;
   if(roleError){this.viewStaffStatus('Could not verify Super Admin access','Check the connection to Supabase and retry. Admin data remains locked.',true);return;}
   if (!admin) {
-    await sb.auth.signOut();
-    this.viewSuperAdminLogin(app);
+    // All staff tabs share a Supabase session. A non-owner session is valid
+    // for its own portal; rejecting owner access must never revoke it.
+    this.viewSuperAdminLogin(app,'This account does not have Super Admin access. Use the correct owner account, or return to your staff portal.');
     return;
   }
-
+  const {data:{session:current},error:currentError}=await sb.auth.getSession();
+  if(!still())return;
+  if(currentError||current?.user?.id!==session.user.id){
+    this.viewSuperAdminLogin(app,'Account changed. Sign in as Super Admin to continue.');
+    return;
+  }
   await this.viewSuperAdminPanel(app, view || 'dashboard');
 },
-  viewSuperAdminLogin(app) {
+  viewSuperAdminLogin(app, notice='') {
     app.innerHTML = `
     <div class="sa-root">
       <div class="sa-login">
@@ -72,6 +80,7 @@ Object.assign(DormedsApp.prototype, {
         </div>
       </div>
     </div>`;
+    if(notice){const e=document.getElementById('sa-login-error');if(e){e.textContent=notice;e.style.display='block';}}
     setTimeout(() => document.getElementById('sa_user')?.focus(), 300);
   },
 
@@ -119,8 +128,7 @@ Object.assign(DormedsApp.prototype, {
   if(location.hash!==loginHash)return;
   if(roleError){this.viewStaffStatus('Unable to verify Super Admin access','Check your connection and retry.',true);return;}
   if (!admin) {
-    await window.supabase.auth.signOut();
-    showError('Access denied. Super Admin permission required.');
+    showError('Access denied. Super Admin permission required. Your staff session is still available in the staff portal.');
     return;
   }
 
@@ -134,7 +142,7 @@ Object.assign(DormedsApp.prototype, {
 
 async saLogout() {
     if (window.supabase) {
-      await window.supabase.auth.signOut();
+      await window.supabase.auth.signOut({scope:'local'});
     }
 
     this.toast('Super Admin session ended.', 'info');
@@ -157,6 +165,10 @@ async viewSuperAdminPanel(app, view) {
       { id:'counselling', icon:'🩺', l:'Counselling Logs' },
       { id:'delivery',  icon:'🚴', l:'Delivery Audit' },
       { id:'audit',     icon:'📝', l:'Audit Trail' },
+      { id:'pharmacies', icon:'💊', l:'Pharmacies' },
+      { id:'physiotherapy', icon:'🧑‍⚕️', l:'Physiotherapy' },
+      { id:'laboratories', icon:'🧪', l:'Laboratories' },
+      { id:'delivery-partners', icon:'🚴', l:'Delivery Partners' },
       { id:'centres', icon:'🏥', l:'Service Centres' },
       { id:'access', icon:'🔐', l:'Access Control' },
       { id:'care-bookings', icon:'📅', l:'Care Bookings' },
@@ -169,7 +181,11 @@ async viewSuperAdminPanel(app, view) {
       delivery:    () => this.saDeliveryAudit(),
       audit:       () => this.saAuditTrail(),
       centres:      () => this.saServiceCentres(),
-      access:       () => this.saAccessManagement(),
+      access:       () => this.saAccessManagement('access'),
+      pharmacies:  () => this.saPartnerManagement('pharmacy'),
+      physiotherapy: () => this.saPartnerManagement('physio'),
+      laboratories: () => this.saPartnerManagement('lab'),
+      'delivery-partners': () => this.saPartnerManagement('delivery'),
       'care-bookings': () => this.saCareBookings(),
     };
     const content = await (viewFns[view] || viewFns.dashboard)();
@@ -318,17 +334,55 @@ async viewSuperAdminPanel(app, view) {
     const { data: admins, error } = await window.supabase.from('user_profiles')
       .select('user_id,full_name,phone,role,admin_role,status,created_at')
       .eq('role','admin').order('created_at',{ascending:false});
-    if(error) return '<div class="sa-card"><h2>Admin Users</h2><p>'+String(error.message)+'</p></div>';
+    if(error) return '<div class="sa-card"><h2>Admin Users</h2><p>'+safe(error.message)+'</p></div>';
     return `<div><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:var(--s-5)">
       <div><h2 style="font-size:var(--text-xl);color:#E2D9F3">Admin Users</h2><p style="color:rgba(167,139,250,.6)">Database-backed admin accounts</p></div>
-      <button class="btn btn-p btn-sm" onclick="location.hash='#/super-admin/access'">+ Provision Admin</button></div>
+      <button class="btn btn-g btn-sm" onclick="location.hash='#/super-admin/access'">Approve existing account</button></div>
+      <section class="sa-card" style="margin-bottom:20px"><h3>Create staff admin</h3>
+      <p style="margin:8px 0 16px">Create a dedicated staff email and initial password. The staff member can sign in immediately after creation. No public staff-admin registration is required.</p>
+      <form id="dm-create-staff-admin" onsubmit="event.preventDefault();A.saCreateAdmin(this)">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px">
+          <label>Staff full name<input class="sa-inp-dark" name="full_name" required maxlength="120" autocomplete="off"></label>
+          <label>Staff email<input class="sa-inp-dark" name="email" type="email" required maxlength="254" autocomplete="off"></label>
+          <label>Admin permission<select class="sa-inp-dark" name="admin_role" required><option value="support">Customer Care</option><option value="counsellor">Patient Counsellor</option></select></label>
+          <label>Initial password<input class="sa-inp-dark" name="password" type="password" required minlength="12" maxlength="72" autocomplete="new-password"></label>
+          <label>Confirm password<input class="sa-inp-dark" name="confirm_password" type="password" required minlength="12" maxlength="72" autocomplete="new-password"></label>
+        </div>
+        <label style="display:flex;gap:8px;align-items:flex-start;margin:16px 0"><input type="checkbox" name="identity_verified" required> I have verified the staff member's identity and control of this dedicated email address.</label>
+        <p style="font-size:12px;margin:8px 0">Use a unique password of at least 12 characters. Share it privately with the staff member; DORMEDS does not send or display the password after creation.</p>
+        <p id="dm-create-staff-admin-message" role="status" style="margin:8px 0"></p>
+        <button class="btn btn-p" type="submit">Create staff admin account</button>
+      </form></section>
       <div class="sa-table-wrap"><table class="sa-table"><thead><tr><th>Name</th><th>Mobile</th><th>Role</th><th>Status</th><th>Created</th><th>Action</th></tr></thead><tbody>
       ${(admins||[]).map(a=>`<tr><td>${safe(a.full_name)}</td><td>${safe(a.phone)}</td><td>${safe(a.admin_role||'admin')}</td><td>${safe(a.status)}</td><td>${a.created_at?new Date(a.created_at).toLocaleDateString('en-IN'):'—'}</td><td><button class="btn btn-g btn-sm" onclick="A.saSetProfileStatus('${a.user_id}','${a.status==='active'?'disabled':'active'}')">${a.status==='active'?'Disable':'Activate'}</button></td></tr>`).join('')}</tbody></table></div></div>`;
   },
 
-  saShowCreateAdmin() { location.hash = '#/super-admin/access'; },
+  saShowCreateAdmin() { location.hash = '#/super-admin/admins'; },
 
-  saCreateAdmin() { location.hash='#/super-admin/access'; },
+  async saCreateAdmin(form) {
+    if(!form){this.saShowCreateAdmin();return;}
+    if(this._creatingStaffAdmin||form!==document.getElementById('dm-create-staff-admin')||!form.reportValidity())return;
+    const fields=form.elements, msg=document.getElementById('dm-create-staff-admin-message');
+    const email=fields.email.value.trim().toLowerCase(), full_name=fields.full_name.value.trim();
+    const password=fields.password.value, admin_role=fields.admin_role.value;
+    const say=text=>{if(msg)msg.textContent=text;};
+    if(!full_name||password.length<12||new TextEncoder().encode(password).length>72||password!==fields.confirm_password.value||!['support','counsellor'].includes(admin_role)||!fields.identity_verified.checked){say('Check the staff details, verification and matching passwords (at least 12 characters, at most 72 bytes).');return;}
+    if(!window.confirm('Create '+email+' as '+(admin_role==='support'?'Customer Care':'Patient Counsellor')+'?'))return;
+    this._creatingStaffAdmin=true;
+    const button=form.querySelector('button[type=submit]');button.disabled=true;say('Creating staff account…');
+    const errors={email_exists:'This email is already registered. No existing password was changed. Use a dedicated new email or approve the existing account.',owner_required:'Only the verified Super Admin may create staff admins.',authentication_required:'Sign in again as Super Admin.',invalid_fields:'Check the name, email, password and selected role.',create_failed:'Could not create this account. Check the email and password requirements.',approval_failed:'Role assignment failed and the new account was rolled back.',creation_status_unknown:'Could not confirm the outcome. Check Admin Users and Supabase Authentication before retrying.',function_not_configured:'The secure backend is not configured yet.'};
+    try{
+      const {data,error}=await window.supabase.functions.invoke('create-staff-admin',{body:{email,full_name,password,admin_role,identity_verified:true}});
+      if(error||!data?.success||!data?.user_id){
+        let code=data?.code;
+        if(error?.context?.json)try{code=(await error.context.json())?.code;}catch{}
+        say(errors[code]||'Creation could not be confirmed. Check that the create-staff-admin Edge Function is deployed and review Admin Users before retrying.');return;
+      }
+      form.reset();this.toast('Staff admin account created. They can now sign in.','success');
+      if(location.hash==='#/super-admin/admins')await this.route();
+    }catch{say('Creation could not be confirmed. Check Admin Users before retrying.');}
+    finally{fields.password.value='';fields.confirm_password.value='';button.disabled=false;this._creatingStaffAdmin=false;}
+  },
 
   async saSetProfileStatus(userId,status) {
     const {error}=await window.supabase.from('user_profiles').update({status}).eq('user_id',userId);
@@ -337,14 +391,15 @@ async viewSuperAdminPanel(app, view) {
     await this.viewSuperAdminPanel(document.getElementById('app'),'admins');
   },
 
-  async saAccessManagement() {
+  async saAccessManagement(section) {
+    if(section&&section!=='access')return '';
     const safe = value => String(value ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;').replace(/'/g,'&#39;');
     const {data:profiles,error}=await window.supabase.from('user_profiles')
       .select('user_id,full_name,phone,role,admin_role,centre_id,status,created_at')
       .in('role',['admin','pharmacy','delivery','service_centre']).order('created_at',{ascending:false});
-    const {data:availableCentres}=await window.supabase.from('service_centres').select('id,name,category').is('auth_user_id',null).order('name');
+    const {data:availableCentres}=await window.supabase.from('service_centres').select('*').is('auth_user_id',null).order('name');
     return `<div><h2 style="font-size:var(--text-xl);color:#E2D9F3">🔐 Staff Access Control</h2>
-      <p style="color:rgba(167,139,250,.6);margin:8px 0 20px">Only the verified Super Admin can provision staff and service-centre accounts. Pharmacy and centre owners can register directly with verified email and password. Use the dedicated registration queues above. Other staff must first verify a dedicated email through customer registration. After approval, use email and password in the assigned staff portal. Verify identity before granting access. No SMS is required.</p>
+      <p style="color:rgba(167,139,250,.6);margin:8px 0 20px">Only the verified Super Admin can provision staff and service-centre accounts. Pharmacy and centre owners can register directly with verified email and password. Use the separate partner-management sections in the sidebar for registrations. Other staff must first verify a dedicated email through customer registration. After approval, use email and password in the assigned staff portal. Verify identity before granting access. No SMS is required.</p>
       <div class="sa-card" style="margin-bottom:var(--s-5)"><h3>Approve an existing staff account</h3>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:12px">
           <div><label>Registered email *</label><input class="sa-inp-dark" type="email" id="provision-email" placeholder="name@gmail.com"/></div>
@@ -352,7 +407,7 @@ async viewSuperAdminPanel(app, view) {
             <option value="delivery">Delivery Partner</option><option value="admin">Admin</option><option value="service_centre">Service Centre</option>
           </select></div>
           <div id="provision-admin-role" style="display:none"><label>Admin permission</label><select class="sa-inp-dark" id="provision-admin-value"><option value="support">Customer Care</option><option value="counsellor">Counsellor</option></select></div>
-          <div id="provision-centre-id" style="display:none"><label>Existing service centre *</label><select class="sa-inp-dark" id="provision-centre-value"><option value="">Select unassigned centre</option>${(availableCentres||[]).map(c=>`<option value="${safe(c.id)}">${safe(c.name)} — ${safe(c.category)}</option>`).join('')}</select></div>
+          <div id="provision-centre-id" style="display:none"><label>Existing service centre *</label><select class="sa-inp-dark" id="provision-centre-value"><option value="">Select unassigned centre</option>${(availableCentres||[]).filter(c=>!c.removed_at).map(c=>`<option value="${safe(c.id)}">${safe(c.name)} — ${safe(c.category)}</option>`).join('')}</select></div>
         </div>
         <button class="btn btn-p" style="margin-top:16px" onclick="A.saProvisionAccount()">Approve Existing Account</button>
       </div>
@@ -695,8 +750,8 @@ async viewSuperAdminPanel(app, view) {
               <button
                 class="sa-btn"
                 style="background:#DC2626"
-                onclick="A.saDeleteCentre('${c.id}')">
-                Delete
+                onclick="A.saDeleteCentre('${c.id}')" ${c.removed_at?'disabled':''}>
+                ${c.removed_at?'Removed':'Remove'}
               </button>
             </td>
 
@@ -853,30 +908,9 @@ async viewSuperAdminPanel(app, view) {
   // DELETE SERVICE CENTRE
   // =====================================================
   async saDeleteCentre(id) {
-    const confirmed = confirm(
-      'Are you sure you want to permanently delete this centre?'
-    );
-
-    if (!confirmed) return;
-
-    try {
-      const { error } = await window.supabase
-        .from('service_centres')
-        .delete()
-        .eq('id', id);
-
-      if (error) throw error;
-
-      this.toast('Service Centre deleted successfully!');
-
-      await this.viewSuperAdminPanel(
-        document.getElementById('app'),
-        'centres'
-      );
-
-    } catch (error) {
-      this.toast(error.message || 'Unable to delete centre.', 'error');
-    }
+    const {data,error}=await window.supabase.from('service_centres').select('category').eq('id',id).maybeSingle();
+    if(error||!data){this.toast('Centre not found. Refresh and retry.','error');return;}
+    await this.saRemovePartner(data.category,id);
   },
 }); // end superadmin mixin
 

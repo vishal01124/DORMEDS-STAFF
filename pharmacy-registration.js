@@ -34,11 +34,11 @@ P.viewLogin=function(app,role){
 
 P.viewPharmacyAuth=function(app){
  const register=this._pharmacyAuthMode==='register';
- app.innerHTML='<div class="login"><div class="login-card"><div class="login-icon">🏪</div><h2>'+(register?'Create pharmacy applicant account':'Pharmacy registration / Sign in')+'</h2><p>Use a dedicated email for your licensed pharmacy. Approval is required before staff access.</p><form onsubmit="event.preventDefault();A.submitPharmacyAuth(this)">'+
+ app.innerHTML='<div class="login"><div class="login-card"><div class="login-icon">🏪</div><h2>'+(register?'Create pharmacy applicant account':'Pharmacy registration / Sign in')+'</h2><p>Step 1 of 3: Create your account and verify your email. Step 2: Fill and submit pharmacy details. Step 3: Wait for Super Admin approval. Creating an account alone is not a submitted application.</p><form onsubmit="event.preventDefault();A.submitPharmacyAuth(this)">'+
  (register?field('Owner full name','full_name','text','required maxlength="120" autocomplete="name"'):'')+
  '<label>Email<input class="inp" name="email" id="dm-pharmacy-email" type="email" required maxlength="254" autocomplete="email" value="'+esc(this._pharmacyEmailHint||'')+'"></label>'+
  '<label>Password<input class="inp" name="password" type="password" required '+(register?'minlength="8" autocomplete="new-password"':'autocomplete="current-password"')+'></label><p id="dm-pharmacy-auth-message" role="status"></p>'+
- '<button class="btn btn-p btn-block" type="submit">'+(register?'Create account':'Sign in / Check application')+'</button></form>'+
+ '<button class="btn btn-p btn-block" type="submit">'+(register?'Create account & continue':'Sign in / Complete application')+'</button></form>'+
  '<button class="btn btn-g btn-block" onclick="A._pharmacyAuthMode=A._pharmacyAuthMode===\'register\'?\'login\':\'register\';A.viewPharmacyAuth(document.getElementById(\'app\'))">'+(register?'Already registered? Sign in':'New pharmacy? Create account')+'</button>'+
  '<button class="btn btn-g btn-block" onclick="A.sendPharmacyAuthLink(false)">Resend verification email</button><button class="btn btn-g btn-block" onclick="A.sendPharmacyAuthLink(true)">Forgot password</button>'+
  '<button class="btn btn-g btn-block" onclick="location.hash=\'#/portals\'">Back to staff portal</button></div></div>';
@@ -56,8 +56,9 @@ P.submitPharmacyAuth=async function(form){
   if(register&&this.duplicateSignup(data,error)){
    this._pharmacyAuthMode='login';this.viewPharmacyAuth(byId('app'));say(byId('dm-pharmacy-auth-message'),'Email already registered. Sign in or use Forgot password.');return;
   }
+  if(error?.code==='email_not_confirmed'){say(msg,'Email verification is still pending. Check your inbox or Spam, or resend the verification email. No pharmacy application has been submitted yet.');return;}
   if(error)throw error;
-  if(!data?.session){this._pharmacyAuthMode='login';this.viewPharmacyAuth(byId('app'));say(byId('dm-pharmacy-auth-message'),'Check your email and verify it, then sign in here. If needed, resend the link.');return;}
+  if(!data?.session){this._pharmacyAuthMode='login';this.viewPharmacyAuth(byId('app'));say(byId('dm-pharmacy-auth-message'),'Account created, but no pharmacy application has been submitted. Open the verification email (check Spam), then sign in here and submit your pharmacy details. Use Resend verification email if needed.');return;}
   const profile=await this._refreshAuthenticatedProfile();
   if(!profile){say(msg,this._staffAccessIssue||'Could not load your verified account. Please retry.');return;}
   if(profile.role==='pharmacy'){location.hash='#/pharmacy/home';return;}
@@ -74,7 +75,7 @@ P.sendPharmacyAuthLink=async function(reset){
   const email=input.value.trim(),auth=window.supabase.auth;
   if(!reset)try{window.sessionStorage?.setItem('dm_pharmacy_registration_intent','1');}catch{}
   const {error}=reset?await auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname+'#/pharmacy-password-reset'}):await auth.resend({type:'signup',email,options:{emailRedirectTo:href()}});
-  say(msg,error?'Unable to send email. Check the address or retry later.':'If eligible, an email will arrive. Open it in this browser.');
+  say(msg,error?'Unable to send email: '+(error.message||'retry later.'):'If eligible, a verification or reset email will arrive. Check Spam and open it in this browser.');
  }catch{say(msg,'Could not send email. Retry later.');}
  finally{this._authBusy=false;}
 };
@@ -90,7 +91,7 @@ P.savePharmacyPassword=async function(form){
   const profile=await this._refreshAuthenticatedProfile();
   if(!profile||!['customer','pharmacy'].includes(profile.role))throw Error('Open a valid pharmacy password reset link.');
   const {error}=await window.supabase.auth.updateUser({password:form.elements.password.value});if(error)throw error;
-  await window.supabase.auth.signOut();this._pharmacyAuthMode='login';location.hash='#/pharmacy-register';this.toast('Password saved. Sign in again.','success');
+  await window.supabase.auth.signOut({scope:'local'});this._pharmacyAuthMode='login';location.hash='#/pharmacy-register';this.toast('Password saved. Sign in again.','success');
  }catch(e){say(msg,e.message||'Unable to save password.');}
  finally{this._authBusy=false;btn.disabled=false;}
 };
@@ -110,7 +111,7 @@ P.viewPharmacyRegistration=async function(app,profile){
  if(!profile){this._pharmacyAuthMode=this._pharmacyAuthMode||'login';this.viewPharmacyAuth(app);return;}
  if(profile.role==='pharmacy'){location.hash='#/pharmacy/home';return;}
  if(profile.role!=='customer'){this.viewStaffStatus('Dedicated pharmacy account required','Use a separate verified email for pharmacy registration.',true);return;}
- app.innerHTML='<div class="login" style="align-items:flex-start;padding:20px"><div class="login-card" style="max-width:680px;width:100%"><h2>Pharmacy registration</h2><p>Complete your licensed pharmacy details. Super Admin must review your request before access is granted.</p><div id="dm-pharmacy-request-status" role="status">Checking your application…</div><button class="btn btn-g btn-block" onclick="A.route()">Refresh status / Open dashboard</button><button class="btn btn-g btn-block" onclick="A.claimPharmacyInvitation()">Check my approved invitation</button><div id="dm-pharmacy-application"></div><button class="btn btn-g btn-block" onclick="A.staffPortalSignOut()">Sign out</button><button class="btn btn-g btn-block" onclick="location.hash=\'#/portals\'">Back to staff portal</button></div></div>';
+ app.innerHTML='<div class="login" style="align-items:flex-start;padding:20px"><div class="login-card" style="max-width:680px;width:100%"><h2>Pharmacy registration</h2><p>Step 2 of 3: complete your licensed pharmacy details and press Submit pharmacy request. Only after submission can Super Admin approve your application.</p><div id="dm-pharmacy-request-status" role="status">Checking your application…</div><button class="btn btn-g btn-block" onclick="A.route()">Refresh status / Open dashboard</button><button class="btn btn-g btn-block" onclick="A.claimPharmacyInvitation()">Check my approved invitation</button><div id="dm-pharmacy-application"></div><button class="btn btn-g btn-block" onclick="A.staffPortalSignOut()">Sign out</button><button class="btn btn-g btn-block" onclick="location.hash=\'#/portals\'">Back to staff portal</button></div></div>';
  const root=byId('dm-pharmacy-request-status'),host=byId('dm-pharmacy-application'),uid=profile.user_id;
  try{
   const {data,error}=await ownRows(uid);
@@ -162,8 +163,9 @@ P.submitPharmacyApplication=async function(form){
 
 // Super Admin: owner authorization is also enforced by database RPCs.
 const oldAccess=P.saAccessManagement;
-P.saAccessManagement=async function(){
+P.saAccessManagement=async function(section){
  const old=await oldAccess.apply(this,arguments);
+ if(section&&section!=='pharmacy')return old;
  try{
   const {data,error}=await window.supabase.from('pharmacy_registration_requests').select('*').order('created_at',{ascending:false});
   if(error)throw error;
@@ -176,7 +178,16 @@ P.saAccessManagement=async function(){
     (r.status==='invited'?'<p>Share <a href="'+esc(href())+'" target="_blank" rel="noopener noreferrer">the pharmacy registration link</a> with the invited email. No email was sent automatically.</p>':'')+'</article>').join('')||'<p>No pharmacy requests yet.</p>')+
    '<p id="dm-pharmacy-review-message" role="status"></p></section>';
   const manual='<section class="sa-card"><h2>Manually add / invite pharmacy</h2><p>If the email already has a verified dedicated account, approval creates its partner pharmacy immediately. Otherwise the invitation is held until the same email is verified and signs in. A unique pharmacy ID is generated automatically.</p><form onsubmit="event.preventDefault();A.manualAddPharmacy(this)">'+field('Pharmacy owner email *','email','email','required maxlength="254"')+details(true)+'<label><input type="checkbox" name="verified" required> I have verified the pharmacy licence, owner identity and pharmacy location.</label><p id="dm-pharmacy-manual-message" role="status"></p><button class="btn btn-p" type="submit">Add / invite pharmacy</button></form></section>';
-  return queue+manual+old;
+  // Independent read-only owner queue. Missing migration must not hide real applications.
+  let incomplete;
+  try{
+   const {data,error}=await window.supabase.rpc('dormeds_pharmacy_incomplete_signups');
+   if(error)throw error;
+   const signups=data||[];
+   incomplete='<section class="sa-card"><h2>Incomplete pharmacy signups ('+signups.length+')</h2><p>Account created, but no pharmacy application submitted. These accounts cannot be approved from this list. Ask the applicant to verify their email and complete the pharmacy form.</p><button class="btn btn-g btn-sm" onclick="A.route()">Refresh signups</button>'+
+    (signups.map(u=>'<article class="card" style="padding:14px;margin:10px 0"><strong>'+esc(u.email)+'</strong><p>'+esc(u.email_verified?'Email verified — pharmacy details not submitted':'Email verification pending')+'</p><p>'+esc(new Date(u.created_at).toLocaleString())+'</p></article>').join('')||'<p>No incomplete pharmacy signups.</p>')+'</section>';
+  }catch(e){incomplete='<section class="sa-card"><h2>Incomplete pharmacy signups</h2><p role="alert">Could not load incomplete signups. Apply migration 020 if not installed, or refresh. Submitted registration requests remain available.</p></section>';}
+  return queue+incomplete+manual+old;
  }catch(error){return '<section class="sa-card"><h2>Pharmacy registration requests</h2><p>Registration is unavailable. Apply migration 018 or retry. Existing staff controls remain below.</p><button class="btn btn-g" onclick="A.route()">Retry</button></section>'+old;}
 };
 P.reviewPharmacyRequest=async function(btn,approve){

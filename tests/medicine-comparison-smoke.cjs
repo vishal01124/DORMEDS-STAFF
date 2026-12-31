@@ -54,5 +54,28 @@ vm.runInNewContext(fs.readFileSync('medicine-comparison.js','utf8'),ctx);
  ctx.window.supabase.rpc=async(n,p)=>{args={n,p};return{};};
  await a.savePricedPartnerStock(form);assert.equal(args.n,'dormeds_partner_set_priced_stock');assert.equal(args.p.p_quantity,5);assert.equal(args.p.p_price,30);assert.equal(args.p.p_pack,'strip of 15');
  assert.equal(button.disabled,false);
+ // Same source for inventory and public search: simulate the server RPC boundary.
+ const inventory=new Map();
+ ctx.window.supabase.rpc=async(n,p)=>{
+   if(n==='dormeds_partner_set_priced_stock'){
+     inventory.set(p.p_name.toLowerCase(),{medicine_name:p.p_name,quantity:p.p_quantity,price:p.p_price,pack_label:p.p_pack});return {};
+   }
+   assert.equal(n,'dormeds_compare_medicine_pharmacies');
+   const items=[...inventory.values()].filter(i=>i.quantity>0&&i.medicine_name.toLowerCase().includes(p.p_medicine.toLowerCase()));
+   return {data:{radius_km:4,pharmacies:items.length?[{...near,items}]:[]}};
+ };
+ form.elements.medicine.value='Example brand (generic) 500mg tablet';form.elements.quantity.value=7;form.elements.price.value=42;form.elements.pack.value='10 tablets';
+ await a.savePricedPartnerStock(form);
+ root.dataset.query='generic';await a.loadMedicineComparison();assert.match(root.innerHTML,/Example brand/);assert.match(root.innerHTML,/₹42/);
+ form.elements.quantity.value=0;await a.savePricedPartnerStock(form);await a.loadMedicineComparison();assert.doesNotMatch(root.innerHTML,/Example brand/);
+ // The real staff route wrapper must render exactly one live panel, never the demo editor.
+ class StaffApp {viewDash(app,role,v){app.body.innerHTML='legacy '+v;}loadPartnerStaff(){this.loads=(this.loads||0)+1;}phInventory(){return 'demo inventory';}phPricing(){return 'demo pricing';}}
+ const staffCtx={DormedsApp:StaffApp,window:{DORMEDS_STAFF_PORTAL:true},document:{getElementById:()=>null},location:{},console};
+ for(const f of ['pharmacy-nearby.js','medicine-comparison.js'])vm.runInNewContext(fs.readFileSync(f,'utf8'),staffCtx);
+ const sa=new StaffApp();sa.loadPartnerStaff=()=>{sa.loads=(sa.loads||0)+1;};
+ const body={innerHTML:'',insertAdjacentHTML(_,s){this.innerHTML=s+this.innerHTML;}};const app={body,querySelector:()=>body};
+ for(const v of ['inventory','pricing']){sa.viewDash(app,'pharmacy',v);assert.match(body.innerHTML,/partner-staff-panel/);assert.doesNotMatch(body.innerHTML,/legacy/);}
+ assert.equal(sa.phInventory(),'');assert.equal(sa.phPricing(),'');
+ sa.viewDash(app,'pharmacy','home');assert.match(body.innerHTML,/partner-staff-panel/);assert.match(body.innerHTML,/legacy home/);assert.equal(sa.loads,3);
  console.log('Medicine comparison: live RPC, filters, price pack, ETA, escaping, no-stock/error/stale location, staff edit/save passed.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

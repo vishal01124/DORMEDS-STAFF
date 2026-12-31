@@ -1,0 +1,17 @@
+name: Staff portal checks
+on:
+  push:
+    branches: [feature/partner-management]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  javascript:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse JavaScript
+        run: for file in *.js; do node --check "$file" || exit 1; done
+      - name: Run staff portal smoke tests
+        run: for file in tests/*.cjs; do node "$file" || exit 1; done

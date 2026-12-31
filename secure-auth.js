@@ -52,7 +52,12 @@
             this.viewSuperAdminLogin(document.getElementById('app'));
           }else if (!location.hash.startsWith('#/super-admin')) {
             if(staffSite && !this._authBusy){
-              if(location.hash==='#/portals')this.viewStaffLanding(document.getElementById('app'),null);
+              if(/^#\/(?:pharmacy(?:\/|$)|login\/pharmacy(?:\/|$)|pharmacy-register(?:\/|$))/.test(location.hash)){
+                // A revoked session requires a fresh login; never silently bounce to the portal selector.
+                if(location.hash!=='#/login/pharmacy')location.hash='#/login/pharmacy';
+                else this.viewLogin(document.getElementById('app'),'pharmacy');
+                this.toast('Pharmacy session ended. Sign in again; close any older DORMEDS tabs.','warning');
+              }else if(location.hash==='#/portals')this.viewStaffLanding(document.getElementById('app'),null);
               else location.hash='#/portals';
             }else if(!staffSite)location.hash='#/';
           }
@@ -61,7 +66,7 @@
           // returns focus. The already-verified same user must not lose open forms.
           // Actual account changes and recovery events still run the normal route guard.
           const openReportForm=location.hash==='#/service-centre/bookings'&&document.querySelector?.('details[open] [data-report-panel] input[type=file]');
-          if(event==='SIGNED_IN'&&this.user?.id===sessionNow.user?.id&&this.user?.id&&(location.hash==='#/centre-register'||location.hash==='#/pharmacy-register'||openReportForm))return;
+          if(event==='SIGNED_IN'&&this.user?.id===sessionNow.user?.id&&this.user?.id&&(location.hash==='#/centre-register'||location.hash==='#/pharmacy-register'||location.hash==='#/delivery-register'||(this.user.role==='pharmacy'&&/^#\/pharmacy\/(?:home|orders|inventory|pricing)$/.test(location.hash))||openReportForm))return;
           setTimeout(() => this.route(), 0);
         }
       });
@@ -74,12 +79,13 @@
       this._verifiedStaffId=null;
       this._centreOnboardingHint=false;
       this._pharmacyOnboardingHint=false;
+      this._deliveryOnboardingHint=false;
       const sb = window.supabase;
       const { data: { user }, error: userError } = await sb.auth.getUser();
       if (userError || !user) {
         if(window.DORMEDS_STAFF_PORTAL && (userError && userError.name!=='AuthSessionMissingError' ||
             (await sb.auth.getSession?.())?.data?.session))
-          this._staffAccessIssue='Could not verify your sign-in. Check your connection and retry, or sign in again.';
+          this._staffAccessIssue=userError?.code==='session_not_found'?'This session was revoked. Close older DORMEDS tabs and sign in again.':'Could not verify your sign-in. Check your connection and retry, or sign in again.';
         this.user = null; this.role = null; this.adminRole = null; return null; }
       this._verifiedStaffId=user.id;
       const { data: storedProfile, error } = await sb.from('user_profiles')
@@ -93,6 +99,7 @@
         this.user = null; this.role = null; this.adminRole = null;
         return null;
       }
+      this._deliveryOnboardingHint=user.user_metadata?.dormeds_onboarding==='delivery'; // navigation only
       this._pharmacyOnboardingHint=user.user_metadata?.dormeds_onboarding==='pharmacy'; // navigation hint only
       this._centreOnboardingHint=user.user_metadata?.dormeds_onboarding==='centre'; // navigation hint only, never authorization
       this.user = {
@@ -114,7 +121,7 @@
       try {
       this._guestBrowsing=false;
       const staffSite=window.DORMEDS_STAFF_PORTAL===true;
-      const staffHash=/^#\/(?:super-admin|owner-login|portals|pharmacy-register|pharmacy-password-reset|centre-register|centre-password-reset|staff-password-reset|pharmacy|delivery|service-centre|admin(?:-[^/]+)?|login\/(?:pharmacy|delivery|service-centre|admin))(?:\/|$)/.test(hash);
+      const staffHash=/^#\/(?:super-admin|owner-login|portals|pharmacy-register|pharmacy-password-reset|delivery-register|delivery-password-reset|centre-register|centre-password-reset|staff-password-reset|pharmacy|delivery|service-centre|admin(?:-[^/]+)?|login\/(?:pharmacy|delivery|service-centre|admin))(?:\/|$)/.test(hash);
       if(staffSite){const linkError=/(?:[?&])error(?:_description)?=/.test(location.search||'')||/^#(?:error|error_description)=/.test(hash);if(linkError){
         let pharmacyIntent=hash==='#/pharmacy-register'||hash==='#/login/pharmacy';
         try{pharmacyIntent=pharmacyIntent||window.sessionStorage?.getItem('dm_pharmacy_registration_intent')==='1';}catch{}
@@ -153,6 +160,7 @@
           }
         }
         if(staffSite&&this._staffAccessIssue){this.viewStaffStatus('Staff access unavailable',this._staffAccessIssue,true);return;}
+        if(staffSite&&existing?.role==='customer'&&this._deliveryOnboardingHint){location.hash='#/delivery-register';return;}
         if(staffSite&&existing?.role==='customer'){let pharmacyIntent=this._pharmacyOnboardingHint;try{pharmacyIntent=pharmacyIntent||window.sessionStorage?.getItem('dm_pharmacy_registration_intent')==='1';window.sessionStorage?.removeItem('dm_pharmacy_registration_intent');}catch{}if(pharmacyIntent){location.hash='#/pharmacy-register';return;}}
         if(staffSite&&existing){let intent=this._centreOnboardingHint;try{intent=intent||window.sessionStorage?.getItem('dm_centre_registration_intent')==='1';window.sessionStorage?.removeItem('dm_centre_registration_intent');}catch{}if(intent&&existing.role==='customer'){location.hash='#/centre-register';return;}}
         if(staffSite&&(!existing||existing.role==='customer')){this.viewStaffLanding(app,existing);return;}
@@ -195,7 +203,9 @@
         const profile = await this._refreshAuthenticatedProfile();
         if(staffSite&&this._staffAccessIssue&&location.hash===hash){this.viewStaffStatus('Staff access unavailable',this._staffAccessIssue,true);return;}
         if(profile&&location.hash===hash){
+          if(staffSite&&view==='delivery'&&profile.role==='customer'){location.hash='#/delivery-register';return;}
           if(staffSite&&view==='pharmacy'&&profile.role==='customer'){location.hash='#/pharmacy-register';return;}
+          if(staffSite&&view==='pharmacy'&&profile.role==='pharmacy'){location.hash='#/pharmacy/home';return;}
           if(staffSite&&view==='service-centre'&&['customer','service_centre'].includes(profile.role)){location.hash=profile.role==='customer'?'#/centre-register':'#/service-centre/bookings';return;}
           if(staffSite&&['pharmacy','delivery','admin'].includes(view)&&profile.role!==view){
             this.viewStaffStatus('Staff approval required','Sign out and use the account approved for this portal.',true);return;
@@ -210,6 +220,8 @@
 
       const profile = await this._refreshAuthenticatedProfile();
       if (location.hash !== hash && location.hash) return;
+      if(role==='delivery-password-reset'&&staffSite){if(profile&&['customer','delivery'].includes(profile.role))this.viewDeliveryPasswordReset(app);else this.viewStaffStatus('Password link unavailable','Open a fresh password reset link in the same browser.',true);return;}
+      if(role==='delivery-register'&&staffSite){if(this._staffAccessIssue){this.viewStaffStatus('Staff access unavailable',this._staffAccessIssue,true);return;}await this.viewDeliveryRegistration(app,profile);return;}
       if(role==='pharmacy-register'&&staffSite){if(this._staffAccessIssue){this.viewStaffStatus('Staff access unavailable',this._staffAccessIssue,true);return;}await this.viewPharmacyRegistration(app,profile);return;}
       if(role==='centre-register'&&staffSite){if(this._staffAccessIssue){this.viewStaffStatus('Staff access unavailable',this._staffAccessIssue,true);return;}await this.viewCentreRegistration(app,profile);return;}
       if (!profile) {
@@ -310,6 +322,7 @@
         if(error||!data?.session){msg.textContent='Sign-in failed. Check your email and password or choose Forgot password.';return;}
         const profile=await this._refreshAuthenticatedProfile();
         if(location.hash!==hash)return;
+        if(role==='delivery'&&profile?.role==='customer'&&profile.user_id===data.user?.id){location.hash='#/delivery-register';return;}
         if(role==='pharmacy'&&profile?.role==='customer'&&profile.user_id===data.user?.id){location.hash='#/pharmacy-register';return;}
         if(!profile||profile.role!==role||profile.user_id!==data.user?.id){
           this.viewStaffStatus('Staff approval required',this._staffAccessIssue||'Use the email approved for this portal or contact Super Admin.',true);return;
@@ -415,7 +428,7 @@
         const profile = await this._refreshAuthenticatedProfile();
         const expectedRole = role === 'service-centre' ? 'service_centre' : role;
         if (!profile || profile.role !== expectedRole) {
-          await window.supabase.auth.signOut();
+          await window.supabase.auth.signOut({scope:'local'});
           throw new Error('This mobile number is not approved for the selected portal. Ask Super Admin to provision or approve your account.');
         }
         this.toast('Secure login successful.', 'success');
@@ -432,7 +445,7 @@
     async logout() {
       const staff=this.role && this.role!=='customer';
       this._customerReturn=null;
-      await window.supabase?.auth?.signOut();
+      await window.supabase?.auth?.signOut({scope:'local'});
       for (const key of ['_physioNotifyChannel','_centreBookingChannel','_careLabChannel']) { if(this[key]) { await window.supabase?.removeChannel(this[key]); this[key]=null; } }
       this._bookingDraft=null; this._bookingChoice=null; this._dmCareRows=[]; this._dmNearbySelected={};
       localStorage.removeItem('dmed_user');localStorage.removeItem('dmed_role');localStorage.removeItem('dmed_admin_role');
