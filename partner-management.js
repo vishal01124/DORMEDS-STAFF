@@ -85,9 +85,9 @@ P.saPartnerManagement=async function(kind){
    const [req,people]=await Promise.all([sb.from('delivery_registration_requests').select('*').order('created_at',{ascending:false}),sb.from('user_profiles').select('*').eq('role','delivery').order('created_at',{ascending:false})]);
    if(req.error||people.error)throw req.error||people.error;
    const requests=req.data||[],partners=people.data||[];
-   return card('Delivery registration requests ('+requests.filter(r=>r.status==='pending').length+' pending)',refresh+(requests.map(r=>'<article class="card" style="padding:14px;margin:10px 0"><h3>'+esc(r.full_name)+'</h3><p>'+esc(r.email)+' · '+esc(r.phone)+'</p><p>'+esc(r.area)+' · '+esc(r.status)+'</p>'+(r.status==='pending'?'<button class="btn btn-p btn-sm" data-id="'+esc(r.id)+'" onclick="A.saReviewDelivery(this,true)">Approve</button> <button class="btn btn-g btn-sm" data-id="'+esc(r.id)+'" onclick="A.saReviewDelivery(this,false)">Reject</button>':'')+'</article>').join('')||'<p>No applications yet.</p>'))+
+   return card('Delivery registration requests ('+requests.filter(r=>r.status==='pending').length+' pending)',refresh+(requests.map(r=>'<article class="card" style="padding:14px;margin:10px 0"><h3>'+esc(r.full_name)+'</h3><p>'+esc(r.email)+' · '+esc(r.phone)+'</p><p>'+esc(r.area)+' · '+esc(r.status)+'</p>'+(r.licence_path?'<button type="button" class="btn btn-g btn-sm" data-path="'+esc(r.licence_path)+'" onclick="A.saViewDeliveryLicence(this)">Open driving licence (private)</button>':'<p>Licence not uploaded.</p>')+(r.status==='pending'?'<div style="display:grid;gap:8px;margin:10px 0"><label><input type="checkbox" name="licence_verified"> I inspected the original driving licence and verified validity.</label><label><input type="checkbox" name="identity_verified"> I verified identity in person using a permitted alternative ID. No Aadhaar number retained.</label></div><button class="btn btn-p btn-sm" data-id="'+esc(r.id)+'" onclick="A.saReviewDelivery(this,true)">Approve & activate</button> <button class="btn btn-g btn-sm" data-id="'+esc(r.id)+'" onclick="A.saReviewDelivery(this,false)">Reject</button>':r.licence_verified_at&&r.identity_verified_at?'<p>Licence and identity reviewed.</p>':'')+'</article>').join('')||'<p>No applications yet.</p>'))+
    card('Registered delivery partners ('+partners.filter(p=>p.status==='active'&&!p.partner_removed_at).length+' active)',partners.map(p=>row(p.full_name,p.contact_phone||p.phone||'',p.partner_removed_at?'Removed':p.status,'delivery',p.user_id,p.partner_removed_at)).join('')||'<p>No registered delivery partners.</p>')+
-   card('Manually approve an existing verified email','<p>Use a dedicated verified delivery account. Verify the partner before approval.</p><form onsubmit="event.preventDefault();A.saManualDelivery(this)">'+field('Email','email','email','required maxlength="254"')+'<button type="submit" class="btn btn-p">Approve delivery partner</button><p id="dm-delivery-manual-status" role="status"></p></form><p>New partners can apply through <a href="#/delivery-register">Delivery registration</a>.</p>');
+   card('Rider onboarding','<p>New riders must submit a verified email and driving licence, then complete in-person identity verification. Direct email approval cannot bypass these checks.</p><a class="btn btn-g" href="#/delivery-register">Delivery registration</a>');
   }
   if(kind==='pharmacy'){const requests=await this.saAccessManagement(kind);try{return await this.saPharmacyDirectory()+requests;}catch(e){return card('Registered pharmacies',err())+requests;}}
   const listings=await sb.from('service_centres').select('*').eq('category',kind).order('name');
@@ -110,24 +110,24 @@ P.saRemovePartner=async function(kind,id,button){
  }catch(e){this.toast(esc(e.message||'Removal could not be verified. Refresh before retrying.'),'error');}
  finally{this._removePartnerBusy=false;if(button)button.disabled=false;}
 };
+P.saViewDeliveryLicence=async function(btn){
+ btn.disabled=true;
+ try{
+  const {data,error}=await window.supabase.storage.from('delivery-licences').createSignedUrl(btn.dataset.path,60);
+  if(error||!data?.signedUrl)throw error||Error('File unavailable');
+  const a=document.createElement('a');a.href=data.signedUrl;a.target='_blank';a.rel='noopener noreferrer';a.className='btn btn-g btn-sm';a.textContent='View licence (link valid 60 seconds)';btn.after(a);
+  setTimeout(()=>a.remove(),60000);
+ }catch(e){this.toast(e.message||'Unable to open document','error');}finally{btn.disabled=false;}
+};
 P.saReviewDelivery=async function(btn,approve){
- if(this._deliveryReviewBusy||!window.confirm(approve?'Verify the partner identity before approving staff access. Proceed?':'Reject this delivery application?'))return;
+ const root=btn.closest('article'),licence=!!root?.querySelector('[name="licence_verified"]')?.checked,identity=!!root?.querySelector('[name="identity_verified"]')?.checked;
+ if(this._deliveryReviewBusy)return;
+ if(approve&&(!licence||!identity)){this.toast('Verify licence and alternate identity before approval.','error');return;}
+ if(!window.confirm(approve?'Activate this verified delivery account?':'Reject this delivery application?'))return;
  this._deliveryReviewBusy=true;btn.disabled=true;
- try{const {data,error}=await window.supabase.rpc('dormeds_review_delivery_request',{p_request:btn.dataset.id,p_approve:approve});if(error||!data)throw error||Error('Decision not confirmed');this.toast(approve?'Delivery partner approved':'Request rejected','success');await this.route();}
+ try{const {data,error}=await window.supabase.rpc('dormeds_review_delivery_request',{p_request:btn.dataset.id,p_approve:approve,p_licence_verified:licence,p_identity_verified:identity});if(error||!data)throw error||Error('Decision not confirmed');this.toast(approve?'Delivery partner approved and active':'Request rejected','success');await this.route();}
  catch(e){this.toast(esc(e.message||'Unable to verify decision. Refresh before retrying.'),'error');}
  finally{this._deliveryReviewBusy=false;btn.disabled=false;}
-};
-P.saManualDelivery=async function(form){
- if(this._deliveryReviewBusy||!form.reportValidity()||!window.confirm('Approve this verified dedicated email for delivery access?'))return;
- const btn=form.querySelector('button');this._deliveryReviewBusy=true;btn.disabled=true;
- try{
- const email=form.elements.email.value.trim().toLowerCase(),sb=window.supabase;
- const r=await sb.from('delivery_registration_requests').select('id').eq('email',email).eq('status','pending').maybeSingle();
- if(r.error)throw r.error;
- const {data,error}=r.data?await sb.rpc('dormeds_review_delivery_request',{p_request:r.data.id,p_approve:true}):await sb.rpc('dormeds_approve_email_staff',{p_email:email,p_role:'delivery',p_admin_role:null});
- if(error||!data)throw error||Error('Approval not confirmed');
- this.toast('Delivery partner approved','success');await this.route();
- }catch(e){say('dm-delivery-manual-status',e.message||'Approval failed');}finally{this._deliveryReviewBusy=false;btn.disabled=false;}
 };
 
 const landing=P.viewStaffLanding;
@@ -176,13 +176,21 @@ P.viewDeliveryRegistration=async function(app,profile){
  const root=byId('dm-delivery-application');
  try{const {data,error}=await window.supabase.from('delivery_registration_requests').select('id,status,created_at').eq('applicant_user_id',profile.user_id).order('created_at',{ascending:false});if(root!==byId('dm-delivery-application'))return;if(error)throw error;
  const rows=data||[],status=rows[0]?.status;
- root.innerHTML=rows.map(r=>'<p>Request '+esc(r.id)+' · '+esc(r.status)+'</p>').join('')+(status==='pending'||status==='approved'||status==='removed'?'':'<form onsubmit="event.preventDefault();A.submitDeliveryApplication(this)">'+field('Full name','full_name','text','required maxlength="120"')+field('Mobile number','phone','tel','required pattern="[+]?[0-9]{10,15}"')+field('Delivery area / city','area','text','required maxlength="250"')+'<button class="btn btn-p btn-block">Submit request for approval</button><p id="dm-delivery-apply-status"></p></form>');
+ root.innerHTML=rows.map(r=>'<p>Request '+esc(r.id)+' · '+esc(r.status)+'</p>').join('')+(status==='pending'||status==='approved'||status==='removed'?'':'<form onsubmit="event.preventDefault();A.submitDeliveryApplication(this)">'+field('Full name','full_name','text','required maxlength="120"')+field('Mobile number','phone','tel','required pattern="[+]?[0-9]{10,15}"')+field('Delivery area / city','area','text','required maxlength="250"')+'<label>Driving licence (PDF, JPG, PNG; max 5 MB)<input class="inp" name="licence" type="file" accept="application/pdf,image/jpeg,image/png" required></label><p>Identity verification: bring an original permitted alternate government ID for in-person review. Do not upload Aadhaar or other identity documents here. Optional masked Aadhaar verification is not enabled.</p><label><input type="checkbox" name="document_consent" required> I agree to private storage of my driving licence for DORMEDS Super Admin verification.</label><button class="btn btn-p btn-block">Submit request for approval</button><p id="dm-delivery-apply-status" role="status"></p></form>');
  }catch(e){root.textContent=e.message||'Unable to load registration. Refresh to retry.';}
 };
 P.submitDeliveryApplication=async function(form){
  if(this._deliveryApplyBusy||!form.reportValidity())return;
  this._deliveryApplyBusy=true;const btn=form.querySelector('button');btn.disabled=true;
- try{const {data,error}=await window.supabase.rpc('dormeds_delivery_apply',{p_name:form.elements.full_name.value.trim(),p_phone:form.elements.phone.value.trim(),p_area:form.elements.area.value.trim()});if(error||!data)throw error||Error('Request not confirmed');await this.route();}
+ try{
+ const sb=window.supabase,file=form.elements.licence.files[0],ext={'application/pdf':'pdf','image/jpeg':'jpg','image/png':'png'}[file?.type];
+ if(!file||!ext||file.size<1||file.size>5242880||!form.elements.document_consent.checked)throw Error('Choose a PDF/JPG/PNG licence up to 5 MB and confirm consent.');
+ const {data:auth,error:authError}=await sb.auth.getUser();if(authError||!auth?.user)throw Error('Sign in again.');
+ const path=auth.user.id+'/licence_'+crypto.randomUUID()+'.'+ext;
+ say('dm-delivery-apply-status','Uploading licence privately…');
+ const uploaded=await sb.storage.from('delivery-licences').upload(path,file,{contentType:file.type,upsert:false});if(uploaded.error)throw uploaded.error;
+ const {data,error}=await sb.rpc('dormeds_delivery_apply',{p_name:form.elements.full_name.value.trim(),p_phone:form.elements.phone.value.trim(),p_area:form.elements.area.value.trim(),p_licence_path:path});if(error||!data)throw error||Error('Request not confirmed');await this.route();
+ }
  catch(e){say('dm-delivery-apply-status',e.message||'Unable to verify request. Refresh status.');}finally{this._deliveryApplyBusy=false;btn.disabled=false;}
 };
 })();
